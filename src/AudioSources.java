@@ -13,10 +13,14 @@ final class AudioSources {
     Source wav(File file){String key="wav:"+file.getAbsolutePath();Source existing=entries.get(key);if(existing!=null&&!existing.status.startsWith("Could not"))return existing;Source s=new Source(file.getName(),file);entries.put(key,s);s.load(file);return s;}
     void refresh(){for(Source s:entries.values())if(s.live&&s.users>0)s.snapshot();}
     void close(){for(Source s:entries.values())s.stop();}
-    Source mixOutput(String name){Source s=new Source(name,(Mixer.Info)null);s.derived=true;s.ring=new float[48000*HISTORY_SECONDS];s.status=name+" · stereo mix (mono view)";entries.put("mix:"+name,s);return s;}
-    void removeMix(Source s){entries.values().remove(s);s.status="Mixer closed";synchronized(s){Arrays.fill(s.ring,0);s.count=s.write=0;s.totalSamples=0;s.generation++;s.revision++;s.snapshot();}}
+    Source mixOutput(String name){return processorOutput(name,"stereo mix (mono view)");}
+    Source processorOutput(String name,String description){Source s=new Source(name,(Mixer.Info)null);s.derived=true;s.ring=new float[48000*HISTORY_SECONDS];s.status=name+" · "+description;entries.put("processor:"+name,s);return s;}
+    // Routing topology is edited on the Swing event thread, not on audio workers.
+    static boolean canRoute(Source destination,Source input){return input==null||(!input.retired&&!reaches(input,destination,Collections.newSetFromMap(new IdentityHashMap<>())));}
+    private static boolean reaches(Source from,Source destination,Set<Source> seen){if(from==destination)return true;if(!seen.add(from))return false;for(Source s:from.dependencies)if(reaches(s,destination,seen))return true;return false;}
+    void removeMix(Source s){entries.values().remove(s);s.retired=true;s.dependencies.clear();s.status="Processor closed";synchronized(s){Arrays.fill(s.ring,0);s.count=s.write=0;s.totalSamples=0;s.generation++;s.revision++;s.snapshot();}}
     static final class Source {
-        final String name;final boolean live;boolean derived;final Mixer.Info device;
+        final String name;final boolean live;boolean derived;volatile boolean retired;final Set<Source> dependencies=Collections.newSetFromMap(new IdentityHashMap<>());final Mixer.Info device;
         int users;volatile int generation;volatile TargetDataLine input;volatile String status;volatile float rate=48000;
         float[] ring=new float[0];volatile float[] frame=new float[0];int write,count;long revision,shown=-1,totalSamples;
         Source(String name,Mixer.Info device){this.name=name;this.device=device;live=true;status="Microphone idle";}
@@ -32,6 +36,7 @@ final class AudioSources {
             if(live){if(end>totalSamples||end-length<totalSamples-count||ring.length==0)return null;int start=(int)Math.floorMod((long)write-(totalSamples-end)-length,ring.length);return Sidewinder.peaks(ring,start,length,bins);}
             float[] samples=frame;if(end>samples.length)return null;return Sidewinder.peaks(samples,(int)end-length,length,bins);
         }
+        synchronized void clearHistory(){Arrays.fill(ring,0);count=write=0;totalSamples=0;generation++;revision++;snapshot();}
         synchronized void appendMix(float[] l,float[] r){for(int i=0;i<l.length;i++){ring[write]=(l[i]+r[i])*.5f;write=(write+1)%ring.length;if(count<ring.length)count++;}totalSamples+=l.length;revision++;}
         void start(){final int ticket; synchronized(this){ticket=++generation;status="Starting microphone…";frame=new float[0];ring=new float[0];count=write=0;totalSamples=0;revision++;}Thread worker=new Thread(()->capture(ticket),"capture-"+name);worker.setDaemon(true);worker.start();}
         void capture(int ticket){TargetDataLine line=null;try{Exception failure=null;for(int hz:new int[]{48000,44100}){if(ticket!=generation)return;try{AudioFormat format=new AudioFormat(hz,16,1,true,false);DataLine.Info info=new DataLine.Info(TargetDataLine.class,format);line=(TargetDataLine)(device==null?AudioSystem.getLine(info):AudioSystem.getMixer(device).getLine(info));line.open(format,4096);break;}catch(Exception ex){failure=ex;if(line!=null)line.close();line=null;}}if(line==null)throw new IOException("No supported capture format",failure);
