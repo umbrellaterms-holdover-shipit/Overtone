@@ -1,0 +1,22 @@
+import java.io.File;
+public class SidewinderTest {
+    static void check(boolean b){if(!b)throw new AssertionError();}
+    public static void main(String[] args)throws Exception{
+        check(Sidewinder.latestEnd(9,10,3)==-1);
+        check(Sidewinder.latestEnd(10,10,3)==10);
+        check(Sidewinder.latestEnd(15,10,3)==13);
+        check(Sidewinder.latestEnd(48000,4800,480)==48000);
+        float[] p=Sidewinder.peaks(new float[]{.2f,.5f,-.8f,.9f},3,4,2);
+        check(p[0]==.2f&&p[1]==.9f&&p[2]==-.8f&&p[3]==.5f);
+        AudioSources.Source source=new AudioSources.Source("test",(javax.sound.sampled.Mixer.Info)null);
+        source.ring=new float[4];source.append(new byte[]{0,0,0,32,0,64,0,96,0,-128},10);
+        check(source.samplePosition()==5);
+        check(source.circularPeaks(3,3,3)==null);
+        p=source.circularPeaks(5,4,4);
+        check(p[0]==.25f&&p[6]==-1f);
+        AudioSources.Source wav=new AudioSources.Source("file",new File("unused.wav"));wav.frame=new float[]{0,.25f,.5f,.75f};
+        check(wav.circularPeaks(4,2,2)[0]==.5f);
+        javax.swing.SwingUtilities.invokeAndWait(()->{Sidewinder s=new Sidewinder();s.lengthText.setText("1 sample");s.lengthText.postActionEvent();check(s.sampleLength()==1);s.lengthText.setText("25 s");s.lengthText.postActionEvent();check(s.sampleLength()==1200000);s.intervalText.setText("0.01 s");s.intervalText.postActionEvent();check(s.intervalSeconds==.01);s.intervalText.setText("25 s");s.intervalText.postActionEvent();check(s.intervalSeconds==25);});
+        System.out.println("Sidewinder capture timing, history, peaks and controls passed");
+    }
+}

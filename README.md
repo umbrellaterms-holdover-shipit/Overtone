@@ -13,3 +13,9 @@ Open the project in IntelliJ IDEA with JDK 17+ and run Overtone.java. Run.bat al
 `javac --release 17 -d out src/*.java tests/WorkspaceTest.java`
 `java -cp out WorkspaceTest` (requires graphical desktop; Linux can use xvfb-run).
 Tests cover tab group splits, merging, reordering, close/collapse, source reference counts, and an actual Robot mouse drag with a drop-preview assertion. Windows microphone hardware and native desktop behavior remain unverified.
+
+## Sidewinder
+Add or drag Sidewinder from the processor toolbar. The horizontal capture interval is 0.01–25 seconds between complete captures. The vertical capture length is 1 PCM sample through 25 seconds of contiguous audio; enter seconds or an integer followed by `samples`. Sliders use logarithmic scaling. Positive amplitude extends outward, negative inward. Live capture boundaries are aligned to the source sample clock; the display shows the latest complete capture at workspace refresh cadence, not every intermediate image at 100 Hz. WAV captures advance from the beginning at real-time speed and hold the final complete capture. Changing a source resets capture state. The shared microphone retains 51 seconds of history so overlapping or widely spaced captures can be extracted without changing the amplitude graph's ten-second window. Long windows preserve min/max per angular bin rather than drawing millions of individual points.
+
+`javac --release 17 -d out src/*.java tests/*.java`
+`java -Djava.awt.headless=true -cp out SidewinderTest`
