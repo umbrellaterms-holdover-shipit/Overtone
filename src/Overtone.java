@@ -9,60 +9,58 @@ import java.util.List;
 public final class Overtone extends JPanel {
     static final Color BG=new Color(0x080B17), PANEL=new Color(0x12182A), INK=new Color(0xDAE3F7), MUTED=new Color(0x8997B4), EDGE=new Color(0x303954), ACTIVE=new Color(0x9464E8);
     final AudioSources sources=new AudioSources();
-    final JPanel workspace=new JPanel(new BorderLayout());
     final List<ProcessorPane> panes=new ArrayList<>();
+    final List<Group> groups=new ArrayList<>();
     final Timer timer=new Timer(33,e->tick());
+    final JPanel workspace=new JPanel(new BorderLayout()){
+        @Override protected void paintChildren(Graphics graphics){super.paintChildren(graphics);if(preview==null)return;Graphics2D g=(Graphics2D)graphics.create();Rectangle r=preview.bounds;g.setColor(new Color(148,100,232,65));g.fill(r);g.setColor(ACTIVE);g.setStroke(new BasicStroke(2));g.drawRect(r.x+1,r.y+1,Math.max(0,r.width-3),Math.max(0,r.height-3));g.dispose();}
+    };
     ProcessorPane active;
     JComponent root;
+    Drop preview;
     int nextId=1;
-    enum Side { LEFT, RIGHT, ABOVE, BELOW }
+    enum Side { LEFT, RIGHT, ABOVE, BELOW, CENTER }
+    record Drop(Group group,Side side,int index,Rectangle bounds){}
     Overtone(){
         super(new BorderLayout());setBackground(BG);workspace.setBackground(BG);
         JPanel toolbar=new JPanel(new BorderLayout());toolbar.setBackground(PANEL);toolbar.setBorder(BorderFactory.createEmptyBorder(10,15,10,15));
         JLabel title=new JLabel("∿  Overtone");title.setFont(new Font("Segoe UI",Font.PLAIN,24));title.setForeground(INK);toolbar.add(title,BorderLayout.WEST);
         JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT,8,0));actions.setOpaque(false);
-        JButton add=button("+ Processor"), right=button("Split right"), down=button("Split down");
-        add.addActionListener(e->{JPopupMenu menu=new JPopupMenu();item(menu,"Amplitude graph",()->addProcessor(Side.RIGHT));item(menu,"Amplitude graph below",()->addProcessor(Side.BELOW));menu.show(add,0,add.getHeight());});
-        right.addActionListener(e->addProcessor(Side.RIGHT));down.addActionListener(e->addProcessor(Side.BELOW));
-        actions.add(add);actions.add(right);actions.add(down);toolbar.add(actions,BorderLayout.EAST);add(toolbar,BorderLayout.NORTH);add(workspace,BorderLayout.CENTER);
-        addProcessor(Side.RIGHT);timer.start();
+        JButton add=button("+ Processor");add.addActionListener(e->{JPopupMenu menu=new JPopupMenu();item(menu,"Amplitude graph",()->addProcessor(Side.CENTER));menu.show(add,0,add.getHeight());});
+        JLabel tile=new JLabel("⠿  Amplitude graph");tile.setForeground(INK);tile.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(EDGE),BorderFactory.createEmptyBorder(6,10,6,10)));tile.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));tile.setToolTipText("Drag into the workspace, or click to add a tab");bindDrag(tile,null);
+        actions.add(add);actions.add(tile);toolbar.add(actions,BorderLayout.EAST);add(toolbar,BorderLayout.NORTH);add(workspace,BorderLayout.CENTER);
+        addProcessor(Side.CENTER);timer.start();
     }
     static JButton button(String text){JButton b=new JButton(text);b.setForeground(INK);b.setBackground(PANEL);b.setFocusPainted(false);b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(EDGE),BorderFactory.createEmptyBorder(6,10,6,10)));return b;}
     static void item(JPopupMenu menu,String text,Runnable action){JMenuItem i=new JMenuItem(text);i.addActionListener(e->action.run());menu.add(i);}
-    void tick(){sources.refresh();for(ProcessorPane p:panes)p.refresh();}
-    void select(ProcessorPane p){if(active==p)return;if(active!=null)active.highlight(false);active=p;if(p!=null)p.highlight(true);}
-    ProcessorPane addProcessor(Side side){ProcessorPane p=new ProcessorPane(nextId++);panes.add(p);if(root==null)setRoot(p);else dock(p,active!=null?active:panes.get(0),side);select(p);return p;}
-    void setRoot(JComponent node){workspace.removeAll();root=node;if(node!=null)workspace.add(node,BorderLayout.CENTER);else{JLabel empty=new JLabel("Add a processor to begin",SwingConstants.CENTER);empty.setForeground(MUTED);workspace.add(empty,BorderLayout.CENTER);}workspace.revalidate();workspace.repaint();}
-    void install(Container parent,boolean first,JComponent node){if(parent instanceof JSplitPane s){if(first)s.setLeftComponent(node);else s.setRightComponent(node);}else setRoot(node);}
-    void dock(ProcessorPane p,ProcessorPane target,Side side){
-        if(p==target)return;
-        Container parent=target.getParent();boolean first=parent instanceof JSplitPane s&&s.getLeftComponent()==target;
-        boolean horizontal=side==Side.LEFT||side==Side.RIGHT, before=side==Side.LEFT||side==Side.ABOVE;
-        JSplitPane split=new JSplitPane(horizontal?JSplitPane.HORIZONTAL_SPLIT:JSplitPane.VERTICAL_SPLIT);split.setBorder(null);split.setBackground(BG);split.setDividerSize(7);split.setContinuousLayout(true);split.setResizeWeight(.5);split.setMinimumSize(new Dimension(0,0));
-        if(split.getUI() instanceof BasicSplitPaneUI ui)ui.getDivider().setBackground(EDGE);
-        install(parent,first,split);split.setLeftComponent(before?p:target);split.setRightComponent(before?target:p);
-        SwingUtilities.invokeLater(()->{if(split.getParent()!=null)split.setDividerLocation(.5);});workspace.revalidate();workspace.repaint();
+    void tick(){sources.refresh();for(ProcessorPane p:panes)if(p.isShowing())p.refresh();}
+    void select(ProcessorPane p){active=p;if(p!=null&&p.group!=null&&p.group.getSelectedComponent()!=p)p.group.setSelectedComponent(p);for(Group g:groups)g.setBorder(BorderFactory.createLineBorder(p!=null&&g==p.group?ACTIVE:EDGE));}
+    final class Group extends JTabbedPane {
+        Group(){super(TOP,SCROLL_TAB_LAYOUT);setBackground(PANEL);setForeground(INK);setMinimumSize(new Dimension(100,90));groups.add(this);addChangeListener(e->{if(!mutating&&getSelectedComponent() instanceof ProcessorPane p)select(p);});}
+        void insert(ProcessorPane p,int i){i=Math.max(0,Math.min(i,getTabCount()));insertTab(p.name,null,p,null,i);p.group=this;JPanel head=new JPanel(new FlowLayout(FlowLayout.LEFT,4,0));head.setOpaque(false);JLabel grip=new JLabel(p.name);grip.setForeground(INK);grip.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));grip.setToolTipText("Drag to move, reorder or split");bindDrag(grip,p);bindDrag(head,p);JButton x=button("×");x.setBorder(BorderFactory.createEmptyBorder(1,4,1,4));x.addActionListener(e->close(p));head.add(grip);head.add(x);setTabComponentAt(i,head);setSelectedComponent(p);}
     }
-    void detach(ProcessorPane p){Container parent=p.getParent();if(parent instanceof JSplitPane s){JComponent sibling=(JComponent)(s.getLeftComponent()==p?s.getRightComponent():s.getLeftComponent());Container grand=s.getParent();boolean first=grand instanceof JSplitPane g&&g.getLeftComponent()==s;int divider=grand instanceof JSplitPane g?g.getDividerLocation():0;s.remove(p);s.remove(sibling);install(grand,first,sibling);if(grand instanceof JSplitPane g)g.setDividerLocation(divider);}else if(root==p)setRoot(null);workspace.revalidate();workspace.repaint();}
-    void close(ProcessorPane p){detach(p);panes.remove(p);p.setSource(null);if(active==p)select(panes.isEmpty()?null:panes.get(0));}
-    void move(ProcessorPane p,ProcessorPane target,Side side){if(p==target||!panes.contains(p)||!panes.contains(target))return;detach(p);dock(p,target,side);select(p);}
-    void drop(ProcessorPane p,Point screen){for(ProcessorPane target:panes){if(target==p||!target.isShowing())continue;Point pt=new Point(screen);SwingUtilities.convertPointFromScreen(pt,target);if(!target.contains(pt))continue;double x=pt.x/(double)target.getWidth(),y=pt.y/(double)target.getHeight();double min=Math.min(Math.min(x,1-x),Math.min(y,1-y));Side side=min==x?Side.LEFT:min==1-x?Side.RIGHT:min==y?Side.ABOVE:Side.BELOW;move(p,target,side);break;}}
+    boolean mutating;
+    ProcessorPane newProcessor(){ProcessorPane p=new ProcessorPane(nextId++);panes.add(p);return p;}
+    ProcessorPane addProcessor(Side side){ProcessorPane p=newProcessor();Group target=active==null?null:active.group;place(p,target,side,target==null?0:target.getTabCount());return p;}
+    void setRoot(JComponent node){workspace.removeAll();root=node;if(node!=null)workspace.add(node,BorderLayout.CENTER);else{JLabel empty=new JLabel("Drag a processor here",SwingConstants.CENTER);empty.setForeground(MUTED);workspace.add(empty,BorderLayout.CENTER);}workspace.revalidate();workspace.repaint();}
+    void install(Container parent,boolean first,JComponent node){if(parent instanceof JSplitPane s){if(first)s.setLeftComponent(node);else s.setRightComponent(node);}else setRoot(node);}
+    void split(Group target,Group fresh,Side side){Container parent=target.getParent();boolean first=parent instanceof JSplitPane s&&s.getLeftComponent()==target;int old=parent instanceof JSplitPane s?s.getDividerLocation():0;boolean horizontal=side==Side.LEFT||side==Side.RIGHT,before=side==Side.LEFT||side==Side.ABOVE;JSplitPane split=new JSplitPane(horizontal?JSplitPane.HORIZONTAL_SPLIT:JSplitPane.VERTICAL_SPLIT);split.setBorder(null);split.setBackground(BG);split.setDividerSize(7);split.setContinuousLayout(true);split.setResizeWeight(.5);split.setMinimumSize(new Dimension(0,0));if(split.getUI() instanceof BasicSplitPaneUI ui)ui.getDivider().setBackground(EDGE);install(parent,first,split);split.setLeftComponent(before?fresh:target);split.setRightComponent(before?target:fresh);if(parent instanceof JSplitPane s)s.setDividerLocation(old);SwingUtilities.invokeLater(()->{if(split.getParent()!=null)split.setDividerLocation(.5);});}
+    void removeEmpty(Group g){if(g.getTabCount()!=0)return;groups.remove(g);Container parent=g.getParent();if(parent instanceof JSplitPane s){JComponent sibling=(JComponent)(s.getLeftComponent()==g?s.getRightComponent():s.getLeftComponent());Container grand=s.getParent();boolean first=grand instanceof JSplitPane sp&&sp.getLeftComponent()==s;int divider=grand instanceof JSplitPane sp?sp.getDividerLocation():0;s.remove(g);s.remove(sibling);install(grand,first,sibling);if(grand instanceof JSplitPane sp)sp.setDividerLocation(divider);}else if(root==g)setRoot(null);}
+    void place(ProcessorPane p,Group target,Side side,int index){Group from=p.group;if(from==target&&from!=null&&side!=Side.CENTER&&from.getTabCount()==1)return;mutating=true;try{if(from!=null){int old=from.indexOfComponent(p);if(from==target&&side==Side.CENTER&&old<index)index--;from.remove(p);p.group=null;if(from!=target)removeEmpty(from);}if(target==null){target=new Group();setRoot(target);target.insert(p,0);}else if(side==Side.CENTER){target.insert(p,index);}else{Group fresh=new Group();split(target,fresh,side);fresh.insert(p,0);} }finally{mutating=false;}select(p);workspace.revalidate();workspace.repaint();}
+    void close(ProcessorPane p){mutating=true;try{Group g=p.group;if(g!=null){g.remove(p);p.group=null;removeEmpty(g);}panes.remove(p);p.setSource(null);}finally{mutating=false;}if(active==p)select(groups.isEmpty()?null:(ProcessorPane)groups.get(0).getSelectedComponent());workspace.revalidate();workspace.repaint();}
+    Drop target(Point screen){if(!workspace.isShowing())return null;Point pt=new Point(screen);SwingUtilities.convertPointFromScreen(pt,workspace);if(!workspace.contains(pt))return null;if(root==null)return new Drop(null,Side.CENTER,0,new Rectangle(0,0,workspace.getWidth(),workspace.getHeight()));for(Group g:groups){if(!g.isShowing())continue;Point local=SwingUtilities.convertPoint(workspace,pt,g);if(!g.contains(local))continue;Rectangle r=SwingUtilities.convertRectangle(g,new Rectangle(0,0,g.getWidth(),g.getHeight()),workspace);int tabs=g.getTabCount(),bar=0;for(int i=0;i<tabs;i++){Rectangle t=g.getBoundsAt(i);bar=Math.max(bar,t.y+t.height);if(t.contains(local)){int index=local.x<t.x+t.width/2?i:i+1;int x=index==i?t.x:t.x+t.width;return new Drop(g,Side.CENTER,index,new Rectangle(r.x+x-2,r.y+t.y,5,t.height));}}
+        if(local.y<=bar)return new Drop(g,Side.CENTER,tabs,new Rectangle(r.x,r.y,r.width,Math.max(4,bar)));
+        double x=local.x/(double)Math.max(1,g.getWidth()),y=(local.y-bar)/(double)Math.max(1,g.getHeight()-bar);double m=Math.min(Math.min(x,1-x),Math.min(y,1-y));Side side=m>.26?Side.CENTER:m==x?Side.LEFT:m==1-x?Side.RIGHT:m==y?Side.ABOVE:Side.BELOW;
+        r.y+=bar;r.height-=bar;switch(side){case LEFT->r.width/=2;case RIGHT->{r.x+=r.width/2;r.width-=r.width/2;}case ABOVE->r.height/=2;case BELOW->{r.y+=r.height/2;r.height-=r.height/2;}default->{r.grow(-8,-8);}}return new Drop(g,side,tabs,r);}return null;}
+    void bindDrag(JComponent grip,ProcessorPane p){MouseAdapter listener=new MouseAdapter(){Point start;boolean dragging;public void mousePressed(MouseEvent e){if(!SwingUtilities.isLeftMouseButton(e))return;start=e.getLocationOnScreen();dragging=false;if(p!=null)select(p);}public void mouseDragged(MouseEvent e){if(start==null)return;Point now=e.getLocationOnScreen();if(start.distance(now)>7)dragging=true;if(dragging){preview=target(now);workspace.repaint();}}public void mouseReleased(MouseEvent e){if(start==null)return;Drop d=dragging?target(e.getLocationOnScreen()):null;preview=null;workspace.repaint();if(d!=null){if(p==null)place(newProcessor(),d.group,d.side,d.index);else place(p,d.group,d.side,d.index);}else if(!dragging&&p==null)addProcessor(Side.CENTER);start=null;dragging=false;}};grip.addMouseListener(listener);grip.addMouseMotionListener(listener);}
     void disposeWorkspace(){timer.stop();for(ProcessorPane p:new ArrayList<>(panes))p.setSource(null);sources.close();}
     final class ProcessorPane extends JPanel {
-        final AmplitudeGraph graph=new AmplitudeGraph();final JButton sourceButton=button("Source");final JLabel heading;AudioSources.Source source;
-        ProcessorPane(int id){super(new BorderLayout());setBackground(BG);setMinimumSize(new Dimension(100,85));
-            JPanel bar=new JPanel(new BorderLayout(5,0));bar.setBackground(PANEL);bar.setBorder(BorderFactory.createEmptyBorder(4,7,4,5));
-            heading=new JLabel("⠿  Amplitude "+id);heading.setForeground(INK);heading.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));heading.setToolTipText("Drag to another pane to dock; click to select");bar.add(heading,BorderLayout.WEST);
-            JPanel controls=new JPanel(new FlowLayout(FlowLayout.RIGHT,4,0));controls.setOpaque(false);JButton close=button("×");close.setToolTipText("Close processor");sourceButton.setToolTipText("Choose microphone or WAV");controls.add(sourceButton);controls.add(close);bar.add(controls,BorderLayout.CENTER);add(bar,BorderLayout.NORTH);add(graph,BorderLayout.CENTER);
-            sourceButton.addActionListener(e->{select(this);sourceMenu();});close.addActionListener(e->close(this));
-            MouseAdapter drag=new MouseAdapter(){Point start;public void mousePressed(MouseEvent e){select(ProcessorPane.this);start=e.getLocationOnScreen();}public void mouseReleased(MouseEvent e){if(start!=null&&start.distance(e.getLocationOnScreen())>12)drop(ProcessorPane.this,e.getLocationOnScreen());start=null;}};heading.addMouseListener(drag);bar.addMouseListener(drag);graph.addMouseListener(new MouseAdapter(){public void mousePressed(MouseEvent e){select(ProcessorPane.this);}});
-            highlight(false);setSource(sources.defaultMic());
-        }
-        void highlight(boolean on){setBorder(BorderFactory.createLineBorder(on?ACTIVE:EDGE));}
+        final String name;Group group;final AmplitudeGraph graph=new AmplitudeGraph();final JButton sourceButton=button("Source");AudioSources.Source source;
+        ProcessorPane(int id){super(new BorderLayout());name="Amplitude "+id;setBackground(BG);setMinimumSize(new Dimension(0,0));JPanel bar=new JPanel(new FlowLayout(FlowLayout.RIGHT,4,2));bar.setBackground(PANEL);bar.add(sourceButton);add(bar,BorderLayout.NORTH);add(graph,BorderLayout.CENTER);sourceButton.addActionListener(e->{select(this);sourceMenu();});graph.addMouseListener(new MouseAdapter(){public void mousePressed(MouseEvent e){select(ProcessorPane.this);}});setSource(sources.defaultMic());}
         void setSource(AudioSources.Source next){if(source==next)return;if(source!=null)source.release();source=next;if(next!=null){next.retain();sourceButton.setText(shortName(next.name));sourceButton.setToolTipText(next.name);graph.source=next;}else graph.source=null;graph.repaint();}
         String shortName(String name){return name.length()>22?name.substring(0,19)+"…":name;}
         void refresh(){if(source!=null&&(source.live||graph.lastFrame!=source.frame||!graph.lastStatus.equals(source.status)))graph.repaint();}
         void sourceMenu(){JPopupMenu menu=new JPopupMenu();for(AudioSources.Source s:sources.available()){JRadioButtonMenuItem i=new JRadioButtonMenuItem(s.name,s==source);i.addActionListener(e->setSource(s));menu.add(i);}menu.addSeparator();item(menu,"Open WAV…",()->{JFileChooser chooser=new JFileChooser();chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("WAV audio","wav","wave"));if(chooser.showOpenDialog(this)==JFileChooser.APPROVE_OPTION){File f=chooser.getSelectedFile();setSource(sources.wav(f));}});item(menu,"Refresh microphones",()->{sources.discover();sourceMenu();});if(source!=null&&source.live)item(menu,"Reconnect selected microphone",()->source.restart());menu.show(sourceButton,0,sourceButton.getHeight());}
     }
-    public static void main(String[] args){SwingUtilities.invokeLater(()->{JFrame f=new JFrame("Overtone");Overtone view=new Overtone();f.setContentPane(view);f.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);f.addWindowListener(new WindowAdapter(){public void windowClosed(WindowEvent e){view.disposeWorkspace();}});f.setMinimumSize(new Dimension(650,400));f.setSize(1280,780);f.setLocationRelativeTo(null);f.setVisible(true);});}
+    public static void main(String[] args){SwingUtilities.invokeLater(()->{UIManager.put("TabbedPane.background",PANEL);UIManager.put("TabbedPane.foreground",INK);UIManager.put("TabbedPane.selected",new Color(0x25233C));UIManager.put("TabbedPane.contentAreaColor",BG);UIManager.put("TabbedPane.focus",ACTIVE);JFrame f=new JFrame("Overtone");Overtone view=new Overtone();f.setContentPane(view);f.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);f.addWindowListener(new WindowAdapter(){public void windowClosed(WindowEvent e){view.disposeWorkspace();}});f.setMinimumSize(new Dimension(650,400));f.setSize(1280,780);f.setLocationRelativeTo(null);f.setVisible(true);});}
 }

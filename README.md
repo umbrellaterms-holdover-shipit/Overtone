@@ -1,17 +1,15 @@
-# Overtone — Processor workspace
+# Overtone — Dockable processor workspace
 
-A small Java desktop sound workspace. Open the project in IntelliJ IDEA with JDK 17+ and run Overtone.java. Run.bat is also supported. No new dependencies.
+Open the project in IntelliJ IDEA with JDK 17+ and run Overtone.java. Run.bat also works. No new dependencies.
 
-- + Processor opens the processor menu; Amplitude graph is the first type. Click a pane to select it. Split right/down adds a new amplitude processor alongside the selected pane.
-- Drag dividers to resize. Drag a pane title onto another pane to dock against its nearest edge. Close a pane with ×; its sibling expands. Closing the last pane leaves an empty workspace.
-- Each pane has its own source menu: default microphone, individually enumerated capture devices, or Open WAV. Imported WAVs remain selectable by all panes for the session.
-- Graphs with the same source share capture or WAV data; the last microphone subscriber closing stops capture. Default microphone and an explicit device may be aliases; distinct OS device handles may have hardware-dependent concurrency limits.
-- Live microphone displays the latest ten seconds, at 48 kHz or 44.1 kHz fallback. WAVs are decoded to 16-bit PCM and downmixed to mono (30 million frames per file maximum). No playback or monitoring.
-- Preserve the cyan/violet graph, actual extrema per physical display pixel, and responsive axes. File extrema are cached for repeated painting.
-- Layout/source selection lasts for the current session. Tab groups and persistent layouts are not implemented yet.
+- Click + Processor or the Amplitude graph toolbar tile to add a tab. Drag the tile to create a processor at a specific location.
+- Drag any tab: drop on a tab strip to reorder, center to join the group, or any edge to split. A violet overlay previews the destination. Drag dividers to resize. Closing the last tab of a group collapses its split.
+- Each graph independently selects a microphone or imported WAV. Shared sources retain one capture per source identity, including hidden tabs. Only visible graphs repaint. Default and explicit microphones may alias the same hardware.
+- Live microphone displays ten seconds at 48 kHz or 44.1 kHz fallback. WAVs are decoded to 16-bit mono PCM (30 million frames maximum). No monitoring or playback.
+- Layout is session-only; no detached windows.
+- See MIXER-DESIGN.md for the proposed next processor. The mixer is not implemented in this commit.
 
 ## Tests
 `javac --release 17 -d out src/*.java tests/WorkspaceTest.java`
-`java -Djava.awt.headless=true -cp out WorkspaceTest`
-
-Tests exercise nested splits, move/close/collapse, independent source selection, sharing/reference counts, real WAV decoding and graph painting. Physical audio devices and Windows mouse/driver behavior remain unverified.
+`java -cp out WorkspaceTest` (requires graphical desktop; Linux can use xvfb-run).
+Tests cover tab group splits, merging, reordering, close/collapse, source reference counts, and an actual Robot mouse drag with a drop-preview assertion. Windows microphone hardware and native desktop behavior remain unverified.
