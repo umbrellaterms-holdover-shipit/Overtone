@@ -8,8 +8,8 @@ import java.util.Locale;
 final class Sidewinder extends JPanel {
     static final Color TRACE=new Color(0xFFB454), GRID=new Color(0x303954);
     static final int BINS=2048, SLIDER_MAX=1000;
-    final JSlider interval=new JSlider(JSlider.HORIZONTAL,0,SLIDER_MAX);
-    final JSlider length=new JSlider(JSlider.VERTICAL,0,SLIDER_MAX);
+    final JSlider interval=new JSlider(JSlider.HORIZONTAL,0,SLIDER_MAX,0);
+    final JSlider length=new JSlider(JSlider.VERTICAL,0,SLIDER_MAX,0);
     final JTextField intervalText=new JTextField(8), lengthText=new JTextField(9);
     final Scope scope=new Scope();
     AudioSources.Source source;
