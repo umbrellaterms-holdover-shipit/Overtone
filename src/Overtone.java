@@ -1,154 +1,68 @@
-import javax.sound.sampled.*;
 import javax.swing.*;
+import javax.swing.plaf.basic.BasicSplitPaneUI;
 import java.awt.*;
 import java.awt.event.*;
-import java.awt.geom.*;
-import java.io.*;
-import java.util.Arrays;
-import java.util.Locale;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 
 public final class Overtone extends JPanel {
-    static final int RATE = 48000, SECONDS = 10, CAPACITY = RATE * SECONDS;
-    static final Color INK = new Color(0xDAE3F7), MUTED = new Color(0x8997B4);
-    static final Color CYAN = new Color(0x36DFFF), VIOLET = new Color(0xA15AFF);
-    final float[] ring = new float[CAPACITY], snapshot = new float[CAPACITY];
-    int write, count;
-    volatile float[] file;
-    volatile float fileRate;
-    volatile String status = "Starting microphone…";
-    volatile boolean live = true;
-    volatile TargetDataLine input;
-    volatile int generation;
-    final Timer timer = new Timer(33, e -> {if(live) repaint();});
-    final JButton open = new JButton("Open WAV"), mic = new JButton("Live mic");
-
-    Overtone() {
-        setLayout(new BorderLayout()); setBackground(new Color(0x080B17));
-        JPanel header = new JPanel(new BorderLayout());
-        header.setOpaque(false); header.setBorder(BorderFactory.createEmptyBorder(10,24,10,24));
-        JLabel name = new JLabel("∿  Overtone"); name.setForeground(INK);
-        name.setFont(new Font("Segoe UI", Font.PLAIN, 25)); header.add(name, BorderLayout.WEST);
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0)); actions.setOpaque(false);
-        for (JButton b : new JButton[]{mic,open}) {
-            b.setForeground(INK); b.setBackground(new Color(0x171D32)); b.setFocusPainted(false);
-            b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(new Color(0x313A57)), BorderFactory.createEmptyBorder(8,15,8,15)));
-            actions.add(b);
+    static final Color BG=new Color(0x080B17), PANEL=new Color(0x12182A), INK=new Color(0xDAE3F7), MUTED=new Color(0x8997B4), EDGE=new Color(0x303954), ACTIVE=new Color(0x9464E8);
+    final AudioSources sources=new AudioSources();
+    final JPanel workspace=new JPanel(new BorderLayout());
+    final List<ProcessorPane> panes=new ArrayList<>();
+    final Timer timer=new Timer(33,e->tick());
+    ProcessorPane active;
+    JComponent root;
+    int nextId=1;
+    enum Side { LEFT, RIGHT, ABOVE, BELOW }
+    Overtone(){
+        super(new BorderLayout());setBackground(BG);workspace.setBackground(BG);
+        JPanel toolbar=new JPanel(new BorderLayout());toolbar.setBackground(PANEL);toolbar.setBorder(BorderFactory.createEmptyBorder(10,15,10,15));
+        JLabel title=new JLabel("∿  Overtone");title.setFont(new Font("Segoe UI",Font.PLAIN,24));title.setForeground(INK);toolbar.add(title,BorderLayout.WEST);
+        JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT,8,0));actions.setOpaque(false);
+        JButton add=button("+ Processor"), right=button("Split right"), down=button("Split down");
+        add.addActionListener(e->{JPopupMenu menu=new JPopupMenu();item(menu,"Amplitude graph",()->addProcessor(Side.RIGHT));item(menu,"Amplitude graph below",()->addProcessor(Side.BELOW));menu.show(add,0,add.getHeight());});
+        right.addActionListener(e->addProcessor(Side.RIGHT));down.addActionListener(e->addProcessor(Side.BELOW));
+        actions.add(add);actions.add(right);actions.add(down);toolbar.add(actions,BorderLayout.EAST);add(toolbar,BorderLayout.NORTH);add(workspace,BorderLayout.CENTER);
+        addProcessor(Side.RIGHT);timer.start();
+    }
+    static JButton button(String text){JButton b=new JButton(text);b.setForeground(INK);b.setBackground(PANEL);b.setFocusPainted(false);b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(EDGE),BorderFactory.createEmptyBorder(6,10,6,10)));return b;}
+    static void item(JPopupMenu menu,String text,Runnable action){JMenuItem i=new JMenuItem(text);i.addActionListener(e->action.run());menu.add(i);}
+    void tick(){sources.refresh();for(ProcessorPane p:panes)p.refresh();}
+    void select(ProcessorPane p){if(active==p)return;if(active!=null)active.highlight(false);active=p;if(p!=null)p.highlight(true);}
+    ProcessorPane addProcessor(Side side){ProcessorPane p=new ProcessorPane(nextId++);panes.add(p);if(root==null)setRoot(p);else dock(p,active!=null?active:panes.get(0),side);select(p);return p;}
+    void setRoot(JComponent node){workspace.removeAll();root=node;if(node!=null)workspace.add(node,BorderLayout.CENTER);else{JLabel empty=new JLabel("Add a processor to begin",SwingConstants.CENTER);empty.setForeground(MUTED);workspace.add(empty,BorderLayout.CENTER);}workspace.revalidate();workspace.repaint();}
+    void install(Container parent,boolean first,JComponent node){if(parent instanceof JSplitPane s){if(first)s.setLeftComponent(node);else s.setRightComponent(node);}else setRoot(node);}
+    void dock(ProcessorPane p,ProcessorPane target,Side side){
+        if(p==target)return;
+        Container parent=target.getParent();boolean first=parent instanceof JSplitPane s&&s.getLeftComponent()==target;
+        boolean horizontal=side==Side.LEFT||side==Side.RIGHT, before=side==Side.LEFT||side==Side.ABOVE;
+        JSplitPane split=new JSplitPane(horizontal?JSplitPane.HORIZONTAL_SPLIT:JSplitPane.VERTICAL_SPLIT);split.setBorder(null);split.setBackground(BG);split.setDividerSize(7);split.setContinuousLayout(true);split.setResizeWeight(.5);split.setMinimumSize(new Dimension(0,0));
+        if(split.getUI() instanceof BasicSplitPaneUI ui)ui.getDivider().setBackground(EDGE);
+        install(parent,first,split);split.setLeftComponent(before?p:target);split.setRightComponent(before?target:p);
+        SwingUtilities.invokeLater(()->{if(split.getParent()!=null)split.setDividerLocation(.5);});workspace.revalidate();workspace.repaint();
+    }
+    void detach(ProcessorPane p){Container parent=p.getParent();if(parent instanceof JSplitPane s){JComponent sibling=(JComponent)(s.getLeftComponent()==p?s.getRightComponent():s.getLeftComponent());Container grand=s.getParent();boolean first=grand instanceof JSplitPane g&&g.getLeftComponent()==s;int divider=grand instanceof JSplitPane g?g.getDividerLocation():0;s.remove(p);s.remove(sibling);install(grand,first,sibling);if(grand instanceof JSplitPane g)g.setDividerLocation(divider);}else if(root==p)setRoot(null);workspace.revalidate();workspace.repaint();}
+    void close(ProcessorPane p){detach(p);panes.remove(p);p.setSource(null);if(active==p)select(panes.isEmpty()?null:panes.get(0));}
+    void move(ProcessorPane p,ProcessorPane target,Side side){if(p==target||!panes.contains(p)||!panes.contains(target))return;detach(p);dock(p,target,side);select(p);}
+    void drop(ProcessorPane p,Point screen){for(ProcessorPane target:panes){if(target==p||!target.isShowing())continue;Point pt=new Point(screen);SwingUtilities.convertPointFromScreen(pt,target);if(!target.contains(pt))continue;double x=pt.x/(double)target.getWidth(),y=pt.y/(double)target.getHeight();double min=Math.min(Math.min(x,1-x),Math.min(y,1-y));Side side=min==x?Side.LEFT:min==1-x?Side.RIGHT:min==y?Side.ABOVE:Side.BELOW;move(p,target,side);break;}}
+    void disposeWorkspace(){timer.stop();for(ProcessorPane p:new ArrayList<>(panes))p.setSource(null);sources.close();}
+    final class ProcessorPane extends JPanel {
+        final AmplitudeGraph graph=new AmplitudeGraph();final JButton sourceButton=button("Source");final JLabel heading;AudioSources.Source source;
+        ProcessorPane(int id){super(new BorderLayout());setBackground(BG);setMinimumSize(new Dimension(100,85));
+            JPanel bar=new JPanel(new BorderLayout(5,0));bar.setBackground(PANEL);bar.setBorder(BorderFactory.createEmptyBorder(4,7,4,5));
+            heading=new JLabel("⠿  Amplitude "+id);heading.setForeground(INK);heading.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));heading.setToolTipText("Drag to another pane to dock; click to select");bar.add(heading,BorderLayout.WEST);
+            JPanel controls=new JPanel(new FlowLayout(FlowLayout.RIGHT,4,0));controls.setOpaque(false);JButton close=button("×");close.setToolTipText("Close processor");sourceButton.setToolTipText("Choose microphone or WAV");controls.add(sourceButton);controls.add(close);bar.add(controls,BorderLayout.CENTER);add(bar,BorderLayout.NORTH);add(graph,BorderLayout.CENTER);
+            sourceButton.addActionListener(e->{select(this);sourceMenu();});close.addActionListener(e->close(this));
+            MouseAdapter drag=new MouseAdapter(){Point start;public void mousePressed(MouseEvent e){select(ProcessorPane.this);start=e.getLocationOnScreen();}public void mouseReleased(MouseEvent e){if(start!=null&&start.distance(e.getLocationOnScreen())>12)drop(ProcessorPane.this,e.getLocationOnScreen());start=null;}};heading.addMouseListener(drag);bar.addMouseListener(drag);graph.addMouseListener(new MouseAdapter(){public void mousePressed(MouseEvent e){select(ProcessorPane.this);}});
+            highlight(false);setSource(sources.defaultMic());
         }
-        header.add(actions, BorderLayout.EAST); add(header, BorderLayout.NORTH);
-        open.addActionListener(e -> choose()); mic.addActionListener(e -> startMic());
-        getInputMap(WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_O, InputEvent.CTRL_DOWN_MASK), "open");
-        getActionMap().put("open", new AbstractAction(){public void actionPerformed(ActionEvent e){choose();}});
-        timer.start();
+        void highlight(boolean on){setBorder(BorderFactory.createLineBorder(on?ACTIVE:EDGE));}
+        void setSource(AudioSources.Source next){if(source==next)return;if(source!=null)source.release();source=next;if(next!=null){next.retain();sourceButton.setText(shortName(next.name));sourceButton.setToolTipText(next.name);graph.source=next;}else graph.source=null;graph.repaint();}
+        String shortName(String name){return name.length()>22?name.substring(0,19)+"…":name;}
+        void refresh(){if(source!=null&&(source.live||graph.lastFrame!=source.frame||!graph.lastStatus.equals(source.status)))graph.repaint();}
+        void sourceMenu(){JPopupMenu menu=new JPopupMenu();for(AudioSources.Source s:sources.available()){JRadioButtonMenuItem i=new JRadioButtonMenuItem(s.name,s==source);i.addActionListener(e->setSource(s));menu.add(i);}menu.addSeparator();item(menu,"Open WAV…",()->{JFileChooser chooser=new JFileChooser();chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("WAV audio","wav","wave"));if(chooser.showOpenDialog(this)==JFileChooser.APPROVE_OPTION){File f=chooser.getSelectedFile();setSource(sources.wav(f));}});item(menu,"Refresh microphones",()->{sources.discover();sourceMenu();});if(source!=null&&source.live)item(menu,"Reconnect selected microphone",()->source.restart());menu.show(sourceButton,0,sourceButton.getHeight());}
     }
-    synchronized void append(byte[] bytes, int n) {
-        for (int i=0;i+1<n;i+=2) {
-            ring[write]=(short)((bytes[i]&255)|(bytes[i+1]<<8))/32768f;
-            write=(write+1)%CAPACITY; if(count<CAPACITY)count++;
-        }
-    }
-    synchronized void copyLive() {
-        int missing=CAPACITY-count; Arrays.fill(snapshot,0,missing,0f);
-        int start=(write-count+CAPACITY)%CAPACITY, first=Math.min(count,CAPACITY-start);
-        System.arraycopy(ring,start,snapshot,missing,first);
-        System.arraycopy(ring,0,snapshot,missing+first,count-first);
-    }
-    void stopMic() { TargetDataLine old; synchronized(this){live=false; generation++; old=input; input=null;} if(old!=null)old.close(); }
-    void startMic() {
-        stopMic(); file=null; live=true; status="Starting microphone…";
-        synchronized(this){write=0; count=0;}
-        final int ticket=generation;
-        new Thread(() -> {
-            TargetDataLine line=null;
-            try {
-                AudioFormat format=new AudioFormat(RATE,16,1,true,false);
-                line=AudioSystem.getTargetDataLine(format); line.open(format,4096);
-                synchronized(this){if(ticket!=generation || !live)return;input=line;line.start();status="Live microphone · 48 kHz";}
-                byte[] buffer=new byte[2048];
-                while(live && ticket==generation){int n=line.read(buffer,0,buffer.length);synchronized(this){if(ticket==generation && n>0)append(buffer,n);}}
-            } catch(Exception ex){synchronized(this){if(ticket==generation)status="Microphone unavailable · Open WAV to inspect audio";}}
-            finally {if(line!=null)line.close();synchronized(this){if(input==line)input=null;}}
-        },"microphone").start();
-    }
-    void choose() {
-        JFileChooser chooser=new JFileChooser(); chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("WAV audio", "wav", "wave"));
-        if(chooser.showOpenDialog(this)!=JFileChooser.APPROVE_OPTION)return;
-        File selected=chooser.getSelectedFile(); stopMic(); file=null; final int ticket=generation; status="Loading "+selected.getName(); repaint();
-        new SwingWorker<float[],Void>() {
-            float rate;
-            protected float[] doInBackground() throws Exception {
-                try(AudioInputStream original=AudioSystem.getAudioInputStream(selected)) {
-                    AudioFormat src=original.getFormat(); rate=src.getSampleRate(); int channels=src.getChannels();
-                    if(!Float.isFinite(rate)||rate<=0||channels<1||channels>32)throw new IOException("Unsupported audio format");
-                    AudioFormat pcm=new AudioFormat(rate,16,channels,true,false);
-                    try(AudioInputStream in=AudioSystem.getAudioInputStream(pcm,original)) {
-                        int frame=channels*2, max=30_000_000, size=0; float[] data=new float[65536]; byte[] b=new byte[frame*4096];
-                        for(int n;(n=in.read(b))!=-1;) {
-                            if(isCancelled() || ticket!=generation)throw new IOException("Cancelled");
-                            for(int i=0;i+frame<=n;i+=frame) {
-                                if(size==max)throw new IOException("File exceeds 30 million sample limit");
-                                if(size==data.length)data=Arrays.copyOf(data,Math.min(max,data.length*2));
-                                float sum=0; for(int c=0;c<channels;c++){int j=i+2*c;sum+=(short)((b[j]&255)|(b[j+1]<<8))/32768f;}
-                                data[size++]=sum/channels;
-                            }
-                        }
-                        if(size==0)throw new IOException("Empty audio file");return Arrays.copyOf(data,size);
-                    }
-                }
-            }
-            protected void done(){if(ticket!=generation)return;try{float[] data=get();fileRate=rate;file=data;status=selected.getName()+" · "+String.format(Locale.ROOT,"%.1f kHz",rate/1000);}
-                catch(Exception ex){file=null;status="Could not open WAV";JOptionPane.showMessageDialog(Overtone.this,ex.getCause()==null?ex.toString():ex.getCause().getMessage(),"Audio load failed",JOptionPane.ERROR_MESSAGE);}repaint();}
-        }.execute();
-    }
-    static float[] extrema(float[] a,int columns) {
-        float[] p=new float[columns*2];
-        for(int x=0;x<columns;x++) {
-            int lo=(int)((long)x*a.length/columns), hi=(int)((long)(x+1)*a.length/columns);
-            hi=Math.max(lo+1,hi); float min=1,max=-1;
-            for(int i=lo;i<hi;i++){min=Math.min(min,a[i]);max=Math.max(max,a[i]);}
-            p[2*x]=min;p[2*x+1]=max;
-        }return p;
-    }
-    static String time(double t,boolean live){if(live)return t>=-0.0001?"Now":String.format(Locale.ROOT,"%.0f s",t);if(t<60)return String.format(Locale.ROOT,"%.1f s",t);return String.format(Locale.ROOT,"%d:%02d",(int)t/60,(int)t%60);}
-    @Override protected void paintComponent(Graphics graphics){
-        super.paintComponent(graphics); Graphics2D g=(Graphics2D)graphics.create();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        int w=getWidth(),h=getHeight(),left=85,top=112,right=w-33,bottom=h-76;
-        g.setPaint(new GradientPaint(0,0,new Color(0x080B16),w,h,new Color(0x111025)));g.fillRect(0,0,w,h);
-        g.setColor(new Color(0x20263C));g.drawLine(0,60,w,60);
-        g.setFont(new Font("Segoe UI",Font.PLAIN,13)); g.setColor(new Color(0x48DCC6));if(status.startsWith("Microphone unavailable")||status.startsWith("Could not"))g.setColor(new Color(0xE9AA67));g.fillOval(left,77,8,8);g.setColor(MUTED);g.drawString(status,left+18,85);
-        if(right<=left||bottom<=top){g.dispose();return;}
-        int pw=right-left,ph=bottom-top; double mid=(top+bottom)/2.0, half=ph/2.0;
-        float[] a=file; boolean scrolling=live; if(a==null){if(scrolling){copyLive();a=snapshot;}else a=new float[]{0};}
-        double duration=scrolling?SECONDS:(file==null?0:a.length/fileRate);
-        for(int i=0;i<=10;i++){
-            int y=top+ph*i/10;g.setColor(i==5?new Color(0x404C6A):new Color(0x1C2339));g.drawLine(left,y,right,y);
-            String label=String.format(Locale.ROOT,"%.2f",1-i*.2);g.setColor(MUTED);g.drawString(label,left-12-g.getFontMetrics().stringWidth(label),y+4);
-            int x=left+pw*i/10;g.setColor(new Color(0x1C2339));g.drawLine(x,top,x,bottom);
-            if(i==0||i==10||pw>=700||i%2==0){String s=time(duration*i/10-(scrolling?duration:0),scrolling);g.setColor(MUTED);g.drawString(s,x-g.getFontMetrics().stringWidth(s)/2,bottom+24);}
-        }
-        g.setColor(new Color(0x4C5D7E));g.drawLine(left,top,left,bottom);g.drawLine(left,bottom,right,bottom);
-        g.setColor(INK);g.drawString("Time",(left+right-g.getFontMetrics().stringWidth("Time"))/2,bottom+51);
-        Graphics2D label=(Graphics2D)g.create();label.rotate(-Math.PI/2);label.drawString("Amplitude",-(top+bottom+label.getFontMetrics().stringWidth("Amplitude"))/2,23);label.dispose();
-        int columns=Math.max(2,(int)Math.ceil(pw*g.getTransform().getScaleX()));
-        Shape clip=g.getClip();g.clipRect(left,top,pw+1,ph+1);
-        if(a.length>=columns){
-            float[] p=extrema(a,columns);Path2D.Double outline=new Path2D.Double();
-            for(int x=0;x<columns;x++){double xx=left+(double)x*pw/(columns-1), yy=mid-p[2*x+1]*half;if(x==0)outline.moveTo(xx,yy);else outline.lineTo(xx,yy);}
-            for(int x=columns-1;x>=0;x--)outline.lineTo(left+(double)x*pw/(columns-1),mid-p[2*x]*half);outline.closePath();
-            g.setPaint(new LinearGradientPaint(left,0,right,0,new float[]{0,.5f,1},new Color[]{CYAN,VIOLET,CYAN}));
-            g.setComposite(AlphaComposite.SrcOver.derive(.09f));g.setStroke(new BasicStroke(9,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));g.draw(outline);
-            g.setComposite(AlphaComposite.SrcOver.derive(.19f));g.setStroke(new BasicStroke(3,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));g.draw(outline);
-            g.setComposite(AlphaComposite.SrcOver.derive(.78f));g.fill(outline);g.setComposite(AlphaComposite.SrcOver);g.setStroke(new BasicStroke(.7f));g.draw(outline);
-        }else{
-            Path2D.Double path=new Path2D.Double();for(int i=0;i<a.length;i++){double x=left+(double)i*pw/Math.max(1,a.length-1),y=mid-a[i]*half;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}if(a.length==1)path.lineTo(right,mid-a[0]*half);
-            g.setColor(CYAN);g.setStroke(new BasicStroke(1.3f));g.draw(path);
-        }
-        g.setClip(clip);g.dispose();
-    }
-    public static void main(String[] args){SwingUtilities.invokeLater(()->{
-        JFrame f=new JFrame("Overtone");Overtone view=new Overtone();f.setContentPane(view);f.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        f.addWindowListener(new WindowAdapter(){public void windowClosed(WindowEvent e){view.stopMic();view.timer.stop();}});
-        f.setMinimumSize(new Dimension(640,400));f.setSize(1280,780);f.setLocationRelativeTo(null);f.setVisible(true);view.startMic();
-    });}
+    public static void main(String[] args){SwingUtilities.invokeLater(()->{JFrame f=new JFrame("Overtone");Overtone view=new Overtone();f.setContentPane(view);f.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);f.addWindowListener(new WindowAdapter(){public void windowClosed(WindowEvent e){view.disposeWorkspace();}});f.setMinimumSize(new Dimension(650,400));f.setSize(1280,780);f.setLocationRelativeTo(null);f.setVisible(true);});}
 }

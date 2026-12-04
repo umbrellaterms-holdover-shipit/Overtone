@@ -1,17 +1,17 @@
-# Overtone — Amplitude
+# Overtone — Processor workspace
 
-A deliberate reset to one beautiful, high-resolution amplitude graph.
+A small Java desktop sound workspace. Open the project in IntelliJ IDEA with JDK 17+ and run Overtone.java. Run.bat is also supported. No new dependencies.
 
-Open this project in IntelliJ IDEA with JDK 17 or newer and run `Overtone.java` (the existing Overtone run configuration). Or double-click Run.bat with a JDK on PATH.
+- + Processor opens the processor menu; Amplitude graph is the first type. Click a pane to select it. Split right/down adds a new amplitude processor alongside the selected pane.
+- Drag dividers to resize. Drag a pane title onto another pane to dock against its nearest edge. Close a pane with ×; its sibling expands. Closing the last pane leaves an empty workspace.
+- Each pane has its own source menu: default microphone, individually enumerated capture devices, or Open WAV. Imported WAVs remain selectable by all panes for the session.
+- Graphs with the same source share capture or WAV data; the last microphone subscriber closing stops capture. Default microphone and an explicit device may be aliases; distinct OS device handles may have hardware-dependent concurrency limits.
+- Live microphone displays the latest ten seconds, at 48 kHz or 44.1 kHz fallback. WAVs are decoded to 16-bit PCM and downmixed to mono (30 million frames per file maximum). No playback or monitoring.
+- Preserve the cyan/violet graph, actual extrema per physical display pixel, and responsive axes. File extrema are cached for repeated painting.
+- Layout/source selection lasts for the current session. Tab groups and persistent layouts are not implemented yet.
 
-- Starts with the default microphone, a rolling ten-second 48 kHz signed PCM waveform. No microphone monitoring or playback.
-- Open WAV (Ctrl+O) displays the entire file, downmixed to mono and decoded to 16-bit PCM using Java Sound. The import limit is 30 million frames (about 10 minutes at 48 kHz). Supported formats depend on Java Sound.
-- Live mic returns to capture. Silence is real silence, not demo data.
-- Cyan/violet gradient, layered glow, antialiased paths, fixed -1 to +1 axis, and one min/max bucket per physical display pixel. For short audio files, each actual sample is plotted.
-- Java2D and Java Sound only. No downloads or Python dependencies.
+## Tests
+`javac --release 17 -d out src/*.java tests/WorkspaceTest.java`
+`java -Djava.awt.headless=true -cp out WorkspaceTest`
 
-The previous mixer, telemetry and synthesis features remain in Git history (parent commit 99dec71b9400a6cb2b9e5a5b1dbb32de6838bf00). Generated binaries are no longer tracked.
-
-## Validation
-
-Compile with `javac --release 17 -d out src/Overtone.java`. Local headless tests covered signed PCM, rolling buffer ordering, extrema and drawing. Physical microphone and Windows display behavior still need verification.
+Tests exercise nested splits, move/close/collapse, independent source selection, sharing/reference counts, real WAV decoding and graph painting. Physical audio devices and Windows mouse/driver behavior remain unverified.
