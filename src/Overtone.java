@@ -1,175 +1,154 @@
-import javax.swing.*;
-import javax.swing.border.*;
 import javax.sound.sampled.*;
+import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
-import java.awt.image.BufferedImage;
+import java.awt.geom.*;
 import java.io.*;
-import java.nio.file.*;
-import java.util.*;
-import java.util.List;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.Arrays;
+import java.util.Locale;
 
-public class Overtone {
-    // Editable local settings. No network, Gradle or external Java dependencies.
-    static final String PYTHON = "python";
-    static final String SOUNDFONT = "C:\\SoundFonts\\GeneralUser-GS.sf2";
-    static final int RATE=44100, BLOCK=512, FFT=1024, MAX_SECONDS=300;
-    static final AudioFormat FORMAT=new AudioFormat(RATE,16,2,true,false);
-    static final Color BG=new Color(19,23,34), PANEL=new Color(29,35,49), INK=new Color(228,233,243), MUTED=new Color(157,171,193), ACC=new Color(105,213,193);
-    static final int[] SCALE={0,2,4,7,9,12,14,16};
-    static final String[] NOTES={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-    static final String[] KEYS={"A","S","D","F","G","H","J","K"};
-    static final String[] PATCHES={"Piano","Music box","Organ","Nylon guitar","Strings","Choir","Flute","Warm pad"};
-    static final int[] PROGRAMS={0,10,19,24,48,52,73,89};
-    final JFrame frame=new JFrame("Overtone / living sound laboratory");
-    final Engine engine=new Engine();
-    final Field field=new Field();
-    final Telemetry.View telemetryView=new Telemetry.View(engine);
-    final JPanel trackPanel=new JPanel();
-    final JLabel status=new JLabel("Starting audio…"), time=new JLabel("00:00");
-    final JTextField python=new JTextField(PYTHON,11), sf=new JTextField(SOUNDFONT,24);
-    final JButton rec=new JButton("Record mix"), micButton=new JButton("Enable mic"), play=new JButton("Pause transport");
-    final Map<Integer,Integer> held=new HashMap<>();
-    volatile boolean gazeEnabled=false; javax.swing.Timer gazeTimer; Point gazePoint;
-    int gazeNote=-1, gazeCandidate=-1, gazeTicks=0;
-    Path gazeFile; long gazeModified=-1, gazeLastSeen=0;
-    public static void main(String[] args) throws Exception {
-        if(args.length>0 && args[0].equals("--test")){selfTest();return;}
-        SwingUtilities.invokeLater(()->{theme();new Overtone().open();});
-    }
-    static void theme(){
-        UIManager.put("Panel.background",PANEL); UIManager.put("Label.foreground",INK); UIManager.put("Button.background",new Color(48,58,77)); UIManager.put("Button.foreground",INK);
-        UIManager.put("CheckBox.background",PANEL);UIManager.put("CheckBox.foreground",INK);UIManager.put("Slider.background",PANEL);UIManager.put("Slider.foreground",INK);
-        UIManager.put("ComboBox.background",PANEL);UIManager.put("ComboBox.foreground",INK);UIManager.put("TextField.background",BG);UIManager.put("TextField.foreground",INK);UIManager.put("TextField.caretForeground",INK);
-        UIManager.put("TabbedPane.background",PANEL);UIManager.put("TabbedPane.foreground",INK);UIManager.put("TabbedPane.selected",new Color(48,58,77));UIManager.put("ScrollPane.background",PANEL);UIManager.put("Viewport.background",PANEL);UIManager.put("ToggleButton.background",new Color(48,58,77));UIManager.put("ToggleButton.foreground",INK);
-    }
-    void open(){
-        frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);frame.addWindowListener(new WindowAdapter(){public void windowClosing(WindowEvent e){engine.shutdown();frame.dispose();System.exit(0);} public void windowDeactivated(WindowEvent e){releaseKeys();}});
-        JPanel root=new JPanel(new BorderLayout(12,12));root.setBackground(BG);root.setBorder(new EmptyBorder(12,12,12,12));frame.setContentPane(root);
-        JPanel head=new JPanel(new BorderLayout());head.setOpaque(false);JLabel title=new JLabel("OVERTONE  /  BUILD 0002");title.setFont(new Font("SansSerif",Font.BOLD,21));head.add(title,BorderLayout.WEST);head.add(status,BorderLayout.EAST);root.add(head,BorderLayout.NORTH);
-        JPanel left=new JPanel(new BorderLayout(8,8));left.setOpaque(false);JTabbedPane views=new JTabbedPane();views.addTab("Sound field",field);views.addTab("Voice telemetry",telemetryView);views.addChangeListener(e->{field.release();stopGaze();});left.add(views,BorderLayout.CENTER);
-        JPanel transport=new JPanel(new FlowLayout(FlowLayout.LEFT,6,6));transport.add(play);transport.add(time);transport.add(rec);button(transport,"Panic",()->{releaseKeys();telemetryView.releaseReference();engine.panic();});button(transport,"Import WAV",this::importWav);button(transport,"Export mix",this::exportMix);left.add(transport,BorderLayout.SOUTH);root.add(left,BorderLayout.CENTER);
-        play.addActionListener(e->{engine.running=!engine.running;play.setText(engine.running?"Pause transport":"Resume transport");});
-        rec.addActionListener(e->toggleRecording());
-        JPanel controls=new JPanel();controls.setLayout(new BoxLayout(controls,BoxLayout.Y_AXIS));controls.setBorder(new EmptyBorder(10,10,10,10));
-        section(controls,"CONDUCTOR");slider(controls,"Tempo / BPM",35,180,76,v->engine.bpm=v);slider(controls,"Master volume",0,100,30,v->engine.master=v/100f);slider(controls,"Root / MIDI",36,72,48,v->engine.root=v);
-        JComboBox<String> patch=new JComboBox<>(PATCHES);patch.addActionListener(e->engine.program=PROGRAMS[patch.getSelectedIndex()]);controls.add(patch);
-        check(controls,"Metronome",false,v->engine.metro=v);check(controls,"Companion musician",true,v->engine.companion=v);slider(controls,"Companion level",0,100,36,v->engine.companionLevel=v/100f);
-        JPanel reward=new JPanel(new GridLayout(1,2,5,0));button(reward,"Reward +",()->engine.reward(true));button(reward,"Discourage −",()->engine.reward(false));controls.add(reward);
-        section(controls,"PULSES & SPACE");check(controls,"Isochronic pulse",false,v->engine.iso=v);slider(controls,"Pulse frequency / Hz",1,20,4,v->engine.pulseHz=v);check(controls,"Binaural tones",false,v->engine.binaural=v);slider(controls,"Difference / Hz",1,30,7,v->engine.beatHz=v);slider(controls,"Carrier / Hz",80,440,180,v->engine.carrier=v);slider(controls,"Tone level",0,100,16,v->engine.toneLevel=v/100f);
-        section(controls,"VOICE / INPUT");JComboBox<String> devices=new JComboBox<>();devices.addItem("System default microphone");List<Mixer.Info> inputs=Arrays.stream(AudioSystem.getMixerInfo()).filter(info->AudioSystem.getMixer(info).isLineSupported(new DataLine.Info(TargetDataLine.class,new AudioFormat(RATE,16,1,true,false)))).toList();for(Mixer.Info info:inputs)devices.addItem(info.getName());devices.addActionListener(e->{if(engine.micOn)engine.stopMic();engine.micDevice=devices.getSelectedIndex()==0?null:inputs.get(devices.getSelectedIndex()-1);});controls.add(devices);controls.add(micButton);micButton.addActionListener(e->{if(engine.micOn){engine.stopMic();micButton.setText("Enable mic");}else{engine.startMic();micButton.setText("Disable mic");}});
-        check(controls,"Voice follows pitch (synth)",false,v->engine.voiceFollow=v);check(controls,"Monitor mic (headphones!)",false,v->engine.monitor=v);check(controls,"Robot voice / ring modulation",false,v->engine.robotVoice=v);slider(controls,"Mic monitor level",0,100,20,v->engine.micLevel=v/100f);
-        section(controls,"FLUIDSYNTH / LOCAL PYTHON");controls.add(new JLabel("Python executable"));controls.add(python);controls.add(new JLabel("SoundFont (.sf2)"));controls.add(sf);button(controls,"Choose SoundFont",()->{JFileChooser c=new JFileChooser();if(c.showOpenDialog(frame)==JFileChooser.APPROVE_OPTION)sf.setText(c.getSelectedFile().getPath());});button(controls,"Connect FluidSynth",()->engine.connect(python.getText(),sf.getText()));
-        section(controls,"GAZE / OPTIONAL");check(controls,"Dwell-to-play (mouse or gaze file)",false,v->{gazeEnabled=v;if(!v)stopGaze();});button(controls,"Choose gaze coordinate file",()->{JFileChooser c=new JFileChooser();if(c.showOpenDialog(frame)==JFileChooser.APPROVE_OPTION){gazeFile=c.getSelectedFile().toPath();gazeModified=-1;gazeLastSeen=0;}});button(controls,"Use mouse instead",()->{gazeFile=null;stopGaze();});
-        for(Component c:controls.getComponents())if(c instanceof JComponent jc){jc.setAlignmentX(Component.LEFT_ALIGNMENT);jc.setMaximumSize(new Dimension(Integer.MAX_VALUE,Math.max(jc.getPreferredSize().height,18)));}
-        JScrollPane scroll=new JScrollPane(controls);scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);scroll.setPreferredSize(new Dimension(305,550));scroll.setBorder(null);scroll.getVerticalScrollBar().setUnitIncrement(16);root.add(scroll,BorderLayout.EAST);
-        trackPanel.setLayout(new BoxLayout(trackPanel,BoxLayout.Y_AXIS));JScrollPane tracks=new JScrollPane(trackPanel);tracks.setPreferredSize(new Dimension(650,138));tracks.setBorder(new TitledBorder(new LineBorder(new Color(52,63,83)),"LOOPING RECORDINGS / live mixer",TitledBorder.LEFT,TitledBorder.TOP,null,INK));root.add(tracks,BorderLayout.SOUTH);refreshTracks();
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(e->{if(!frame.isActive()||e.getComponent() instanceof JTextField||e.getComponent() instanceof JComboBox)return false;int i="ASDFGHJK".indexOf((char)e.getKeyCode());if(i<0)return false;if(e.getID()==KeyEvent.KEY_PRESSED&&!held.containsKey(i)){int n=engine.root+SCALE[i];held.put(i,n);engine.noteOn(n,0,.7f);}if(e.getID()==KeyEvent.KEY_RELEASED&&held.containsKey(i))engine.noteOff(held.remove(i),0);return true;});
-        gazeTimer=new javax.swing.Timer(50,e->{if(views.getSelectedIndex()==0)updateGaze();telemetryView.update();field.repaint();status.setText(engine.status);time.setText(String.format("%02d:%02d",engine.frames/RATE/60,engine.frames/RATE%60));if(!engine.recording&&rec.getText().equals("Stop & keep take"))finishRecording();micButton.setText(engine.micOn?"Disable mic":"Enable mic");});gazeTimer.start();
-        frame.setMinimumSize(new Dimension(1000,700));frame.setSize(1120,820);frame.setLocationRelativeTo(null);frame.setVisible(true);engine.start();
-    }
-    void section(JPanel p,String s){JLabel l=new JLabel(s);l.setForeground(ACC);l.setFont(new Font("SansSerif",Font.BOLD,11));l.setBorder(new EmptyBorder(12,0,4,0));p.add(l);}
-    void button(JPanel p,String s,Runnable r){JButton b=new JButton(s);b.addActionListener(e->r.run());p.add(b);}
-    void check(JPanel p,String s,boolean initial,java.util.function.Consumer<Boolean> f){JCheckBox b=new JCheckBox(s,initial);b.addActionListener(e->f.accept(b.isSelected()));p.add(b);}
-    void slider(JPanel p,String s,int lo,int hi,int value,java.util.function.IntConsumer f){JLabel label=new JLabel(s+"  "+value);p.add(label);JSlider sl=new JSlider(lo,hi,value);sl.addChangeListener(e->{label.setText(s+"  "+sl.getValue());f.accept(sl.getValue());});p.add(sl);}
-    void releaseKeys(){held.values().forEach(n->engine.noteOff(n,0));held.clear();field.release();stopGaze();}
-    void stopGaze(){if(gazeNote>=0)engine.noteOff(gazeNote,2);gazeNote=-1;gazeCandidate=-1;gazeTicks=0;}
-    void updateGaze(){if(!gazeEnabled||!field.isShowing()||!frame.isActive())return;Point p=null;
-        if(gazeFile!=null){try{long m=Files.getLastModifiedTime(gazeFile).toMillis();if(m!=gazeModified){String[] a=Files.readString(gazeFile).trim().split("[ ,;\\s]+");double x=Double.parseDouble(a[0]),y=Double.parseDouble(a[1]);if(x>=0&&x<=1&&y>=0&&y<=1){gazePoint=new Point((int)(x*field.getWidth()),(int)(y*field.getHeight()));gazeLastSeen=System.currentTimeMillis();}gazeModified=m;}if(System.currentTimeMillis()-gazeLastSeen<750)p=gazePoint;}catch(Exception ignored){}}else p=field.getMousePosition();
-        int n=p==null?-1:field.noteAt(p.x,p.y);if(n!=gazeCandidate){gazeCandidate=n;gazeTicks=0;}else gazeTicks++;if(n<0){stopGaze();return;}if(gazeTicks>=5&&n!=gazeNote){if(gazeNote>=0)engine.noteOff(gazeNote,2);gazeNote=n;engine.noteOn(n,2,.48f);}}
-    void toggleRecording(){if(engine.recording){engine.recording=false;finishRecording();}else if(engine.beginRecord()){rec.setText("Stop & keep take");}}
-    void finishRecording(){Track t=engine.endRecord();rec.setText("Record mix");if(t!=null){engine.tracks.add(t);refreshTracks();}}
-    void refreshTracks(){trackPanel.removeAll();if(engine.tracks.isEmpty())trackPanel.add(new JLabel("  Record a take, or import a WAV. Each take becomes a muted loop you can bring back into the field."));for(Track t:engine.tracks){JPanel row=new JPanel(new FlowLayout(FlowLayout.LEFT,6,2));JCheckBox on=new JCheckBox("Play",t.enabled);on.addActionListener(e->t.enabled=on.isSelected());row.add(on);row.add(new JLabel(t.name+String.format("  %.1fs",t.samples.length/4.0/RATE)));JSlider gain=new JSlider(0,100,(int)(t.gain*100));gain.setPreferredSize(new Dimension(100,24));gain.addChangeListener(e->t.gain=gain.getValue()/100f);row.add(gain);button(row,"Restart",()->t.reset=true);button(row,"Save WAV",()->saveTrack(t));button(row,"Remove",()->{engine.tracks.remove(t);refreshTracks();});trackPanel.add(row);}trackPanel.revalidate();trackPanel.repaint();}
-    void importWav(){JFileChooser c=new JFileChooser();if(c.showOpenDialog(frame)!=JFileChooser.APPROVE_OPTION)return;File f=c.getSelectedFile();new Thread(()->{try{Track t=loadTrack(f);engine.tracks.add(t);SwingUtilities.invokeLater(this::refreshTracks);}catch(Exception ex){error(ex);}},"wav-import").start();}
-    void saveTrack(Track t){JFileChooser c=new JFileChooser();c.setSelectedFile(new File(t.name.replaceAll("[^a-zA-Z0-9._-]","_")+".wav"));if(c.showSaveDialog(frame)==JFileChooser.APPROVE_OPTION&&confirmOverwrite(c.getSelectedFile())){try{writeWav(t.samples,c.getSelectedFile());}catch(Exception e){error(e);}}}
-    boolean confirmOverwrite(File f){return !f.exists()||JOptionPane.showConfirmDialog(frame,"Replace "+f.getName()+"?","Confirm overwrite",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION;}
-    void exportMix(){if(engine.tracks.isEmpty()){JOptionPane.showMessageDialog(frame,"Record or import at least one track first.");return;}JFileChooser c=new JFileChooser();c.setSelectedFile(new File("mix.wav"));if(c.showSaveDialog(frame)!=JFileChooser.APPROVE_OPTION)return;File dest=c.getSelectedFile();if(!confirmOverwrite(dest))return;List<Track> ts=List.copyOf(engine.tracks);String py=python.getText();new Thread(()->{File temp=null;try{byte[] mix=mixTracks(ts,engine.master);if(dest.getName().toLowerCase().endsWith(".wav")){writeWav(mix,dest);}else{temp=File.createTempFile("overtone-",".wav");writeWav(mix,temp);if(dest.exists())throw new IOException("For non-WAV exports choose a new filename; FFmpeg will not overwrite.");Process p=new ProcessBuilder(py,script().toString(),"export",temp.getAbsolutePath(),dest.getAbsolutePath()).redirectErrorStream(true).start();String log=new String(p.getInputStream().readAllBytes());if(p.waitFor()!=0)throw new IOException(log);}engine.status="Exported "+dest.getName();}catch(Exception e){error(e);}finally{if(temp!=null)temp.delete();}},"export").start();}
-    void error(Exception e){SwingUtilities.invokeLater(()->JOptionPane.showMessageDialog(frame,e.toString(),"Overtone",JOptionPane.ERROR_MESSAGE));}
-    static Path script(){Path p=Path.of("synth.py").toAbsolutePath();if(Files.exists(p))return p;try{Path loc=Path.of(Overtone.class.getProtectionDomain().getCodeSource().getLocation().toURI());Path par=Files.isDirectory(loc)?loc:loc.getParent();for(int i=0;i<5&&par!=null;i++,par=par.getParent()){p=par.resolve("synth.py");if(Files.exists(p))return p;}}catch(Exception ignored){}return Path.of("synth.py").toAbsolutePath();}
-    static Track loadTrack(File f)throws Exception{try(AudioInputStream raw=AudioSystem.getAudioInputStream(f);AudioInputStream a=AudioSystem.getAudioInputStream(FORMAT,raw)){byte[] b=a.readNBytes(MAX_SECONDS*RATE*4+4);if(b.length>MAX_SECONDS*RATE*4)throw new IOException("Maximum track length is 5 minutes");if(b.length<4)throw new IOException("Empty track");return new Track(f.getName(),Arrays.copyOf(b,b.length/4*4));}}
-    static void writeWav(byte[] pcm,File f)throws IOException{try(AudioInputStream a=new AudioInputStream(new ByteArrayInputStream(pcm),FORMAT,pcm.length/4)){AudioSystem.write(a,AudioFileFormat.Type.WAVE,f);}}
-    static short sample(byte[] a,int i){return (short)((a[i]&255)|(a[i+1]<<8));}
-    static void put(byte[] a,int i,float x){int s=Math.round(Math.max(-1,Math.min(1,x))*32767);a[i]=(byte)s;a[i+1]=(byte)(s>>8);}
-    static byte[] mixTracks(List<Track> ts,float master)throws IOException{List<Track> active=ts.stream().filter(t->t.enabled).toList();if(active.isEmpty())throw new IOException("Enable at least one track to export it.");int len=active.stream().mapToInt(t->t.samples.length).max().orElse(0);byte[] b=new byte[len];for(int i=0;i<len;i+=2){float v=0;for(Track t:active)v+=sample(t.samples,i%t.samples.length)/32768f*t.gain;put(b,i,v*master);}return b;}
-    static class Track{final String name;final byte[] samples;volatile boolean enabled=false,reset=false;volatile float gain=.75f;int cursor=0;Track(String n,byte[] a){name=n;samples=a;}}
-    class Field extends JPanel{
-        int mouseNote=-1; final BufferedImage spectrum=new BufferedImage(720,220,BufferedImage.TYPE_INT_RGB);long lastSpec=-1;
-        Field(){setBackground(BG);setPreferredSize(new Dimension(660,480));addMouseListener(new MouseAdapter(){public void mousePressed(MouseEvent e){move(e);}public void mouseReleased(MouseEvent e){release();}public void mouseExited(MouseEvent e){release();}});addMouseMotionListener(new MouseMotionAdapter(){public void mouseDragged(MouseEvent e){move(e);}});}
-        int top(){return Math.max(120,getHeight()/2);}
-        int noteAt(int x,int y){int w=getWidth();if(x<10||x>=w-10||y<42||y>=top()-10)return -1;int i=Math.min(7,(x-10)*8/Math.max(1,w-20));return engine.root+SCALE[i];}
-        void move(MouseEvent e){int n=noteAt(e.getX(),e.getY());if(n<0&&e.getY()>=top()+26&&e.getY()<getHeight()-53){if(mouseNote>=0){engine.noteOff(mouseNote,1);mouseNote=-1;}double frac=1-(e.getY()-top()-26)/(double)Math.max(1,getHeight()-53-top()-26);engine.probeHz=(float)(50*Math.pow(100,Math.max(0,Math.min(1,frac))));return;}engine.probeHz=0;if(n==mouseNote)return;release();if(n>=0){mouseNote=n;engine.noteOn(n,1,.35f+.5f*(1-e.getY()/(float)top()));}}
-        void release(){engine.probeHz=0;if(mouseNote>=0)engine.noteOff(mouseNote,1);mouseNote=-1;}
-        protected void paintComponent(Graphics raw){super.paintComponent(raw);Graphics2D g=(Graphics2D)raw.create();g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);int w=getWidth(),h=getHeight(),mid=top();g.setColor(INK);g.setFont(new Font("SansSerif",Font.BOLD,14));g.drawString("PLAY FIELD   /   drag, hold A–K, or dwell",12,24);int cell=(w-20)/8;
-            for(int i=0;i<8;i++){int x=10+i*cell,y=42,hh=mid-52;boolean on=engine.activeNotes.contains(engine.root+SCALE[i]);Color col=Color.getHSBColor(.48f+i*.035f,.44f,on?.95f:.40f);g.setColor(col);g.fillRoundRect(x+2,y,cell-5,hh,14,14);g.setColor(new Color(255,255,255,on?220:105));g.setFont(new Font("SansSerif",Font.BOLD,22));g.drawString(NOTES[(engine.root+SCALE[i])%12],x+12,y+30);g.setFont(new Font("SansSerif",Font.PLAIN,13));g.drawString(KEYS[i],x+12,y+50);if(on){g.setColor(ACC);g.fillOval(x+cell/2-5,y+hh-22,10,10);}}
-            g.setColor(MUTED);g.setFont(new Font("SansSerif",Font.PLAIN,12));g.drawString("SPECTROGRAM / live mixed signal • drag to hear a frequency",12,mid+17);
-            float[] bins=engine.spectrum.get();long id=engine.spectrumId;if(id!=lastSpec){lastSpec=id;Graphics2D s=spectrum.createGraphics();s.copyArea(1,0,719,220,-1,0);for(int y=0;y<220;y++){double freq=50*Math.pow(100,(219-y)/219.0);int b=Math.min(bins.length-1,(int)Math.round(freq*FFT/RATE));float v=Math.max(0,Math.min(1,(float)((20*Math.log10(Math.max(1e-7,bins[b]))+75)/75)));s.setColor(Color.getHSBColor(.69f-.60f*v,.75f,Math.min(1,v*1.15f)));s.drawLine(719,y,719,y);}s.dispose();}
-            int sy=mid+26,sh=Math.max(30,h-sy-53);g.drawImage(spectrum,10,sy,w-20,sh,null);g.setColor(MUTED);g.drawString("5 kHz",14,sy+13);g.drawString("50 Hz",14,sy+sh-5);g.setColor(PANEL);g.fillRoundRect(10,h-40,w-20,32,10,10);float level=Math.min(1,engine.level*3);g.setColor(ACC);g.fillRoundRect(12,h-38,(int)((w-24)*level),28,9,9);g.setColor(INK);g.drawString(String.format("Beat %d   |   companion %s   |   voice %s",engine.beat+1,engine.companion?"listening":"off",engine.micPitch>0?String.format("%.0f Hz",engine.micPitch):"—"),20,h-19);g.dispose();}
-    }
-    record Event(int note,int channel,float vel){}
-    static class Voice{int n,ch;float amp,env=0;double phase=0;boolean release=false;Voice(int n,int ch,float a){this.n=n;this.ch=ch;amp=a;}}
-    static class Bridge implements AutoCloseable{
-        final Process p; final BufferedWriter in;final InputStream out;final Path log;
-        Bridge(String py,String sf)throws Exception{log=Files.createTempFile("overtone-synth-",".log");p=new ProcessBuilder(py,"-u",script().toString(),sf).redirectError(log.toFile()).start();in=new BufferedWriter(new OutputStreamWriter(p.getOutputStream()));out=p.getInputStream();long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);while(out.available()<4&&p.isAlive()&&System.nanoTime()<until)Thread.sleep(20);if(out.available()<4||!Arrays.equals(out.readNBytes(4),new byte[]{'O','K','A','Y'})){p.destroyForcibly();throw new IOException("FluidSynth startup failed; see "+log);}}
-        void command(String s)throws IOException{in.write(s);in.newLine();}
-        byte[] render()throws IOException{command("render "+BLOCK);in.flush();long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(100);while(out.available()<BLOCK*4&&p.isAlive()&&System.nanoTime()<deadline){try{Thread.sleep(1);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException(e);}}if(out.available()<BLOCK*4)throw new IOException("Synth PCM timeout");return out.readNBytes(BLOCK*4);}
-        public void close(){p.destroyForcibly();}
-    }
-    static class Engine{
-        volatile boolean alive=true,running=true,metro=false,companion=true,iso=false,binaural=false,recording=false,micOn=false,voiceFollow=false,monitor=false;
-        volatile int bpm=76,root=48,program=0,pulseHz=4,beatHz=7,carrier=180,beat=0;
-        volatile float probeHz=0,referenceHz=0; volatile boolean robotVoice=false;
-        volatile float master=.30f,companionLevel=.36f,toneLevel=.16f,micLevel=.20f,level=0,micPitch=0;
-        volatile long frames=0,spectrumId=0;volatile String status="Starting audio…";
-        final CopyOnWriteArrayList<Track> tracks=new CopyOnWriteArrayList<>();final ConcurrentLinkedQueue<Event> events=new ConcurrentLinkedQueue<>();final Set<Integer> activeNotes=ConcurrentHashMap.newKeySet();final AtomicReference<float[]> spectrum=new AtomicReference<>(new float[FFT/2]);final AtomicReference<Bridge> pending=new AtomicReference<>();final AtomicReference<short[]> micBlock=new AtomicReference<>();
-        final Telemetry.Analyzer telemetry=new Telemetry.Analyzer();volatile Mixer.Info micDevice;final float[] mixWindow=new float[Telemetry.N];int mixPos=0;double refPhase=0;float refEnv=0,lastRef=220,lastProbe=220;
-        final ArrayList<Voice> voices=new ArrayList<>();final Random random=new Random(); final float[] rewards={0,0,0,0};volatile int lastChoice=-1; final Object recordLock=new Object(); ByteArrayOutputStream recordingBuffer;
-        volatile SourceDataLine speaker;volatile TargetDataLine microphone;volatile long micTime; volatile boolean connecting=false,micBusy=false;Bridge bridge;int lastProgram=-1,companionNote=-1,voiceNote=-1; double clock=0,oscL=0,oscR=0,pulsePhase=0,probePhase=0; float probeEnv=0; int clickRemaining=0;long samplesRendered=0; final float[] history=new float[FFT];int historyPos=0;final byte[] output=new byte[BLOCK*4];
-        void noteOn(int n,int c,float v){events.add(new Event(n,c,v));}void noteOff(int n,int c){events.add(new Event(n,c,0));}void panic(){events.add(new Event(-1,-1,0));}
-        void reward(boolean yes){synchronized(rewards){if(lastChoice>=0)rewards[lastChoice]=Math.max(-4,Math.min(4,rewards[lastChoice]+(yes?.5f:-.5f)));}}
-        int choose(){synchronized(rewards){double sum=0;for(float r:rewards)sum+=Math.exp(r);double x=random.nextDouble()*sum;for(int i=0;i<rewards.length;i++){x-=Math.exp(rewards[i]);if(x<=0)return i;}return 3;}}
-        void start(){telemetry.start();Thread t=new Thread(this::run,"audio-clock");t.setDaemon(true);t.start();}
-        void run(){try{speaker=AudioSystem.getSourceDataLine(FORMAT);speaker.open(FORMAT,BLOCK*4*4);speaker.start();status="Local synthesis / audio ready";}catch(Exception e){status="No audio device: "+e.getMessage();return;}
-            try{while(alive){render();speaker.write(output,0,output.length);}}catch(Exception e){if(alive)status="Audio stopped: "+e.getMessage();}finally{if(bridge!=null)bridge.close();Bridge b=pending.getAndSet(null);if(b!=null)b.close();if(speaker!=null)speaker.close();}}
-        void connect(String py,String sf){if(connecting)return;connecting=true;status="Connecting local Python…";Thread t=new Thread(()->{try{if(!Files.isRegularFile(Path.of(sf)))throw new IOException("SoundFont not found; choose your .sf2 file");Bridge b=new Bridge(py,sf);if(!alive){b.close();return;}Bridge old=pending.getAndSet(b);if(old!=null)old.close();}catch(Exception e){status="FluidSynth unavailable: "+e.getMessage();}finally{connecting=false;}},"synth-connect");t.setDaemon(true);t.start();}
-        void stopAll(){for(Voice v:voices){v.release=true;send("off "+v.ch+" "+v.n);}activeNotes.clear();companionNote=-1;voiceNote=-1;}
-        void send(String s){if(bridge!=null)try{bridge.command(s);}catch(IOException ex){disconnect();}}
-        void disconnect(){if(bridge!=null)bridge.close();bridge=null;status="FluidSynth disconnected / local synth";}
-        void apply(Event e){if(e.note<0){stopAll();return;}if(e.vel>0){for(Voice v:voices)if(v.ch==e.channel&&v.n==e.note)v.release=true;if(voices.size()>=96){Voice stolen=voices.remove(0);send("off "+stolen.ch+" "+stolen.n);if(voices.stream().noneMatch(v->v.n==stolen.n&&!v.release))activeNotes.remove(stolen.n);}voices.add(new Voice(e.note,e.channel,e.vel));activeNotes.add(e.note);send("on "+e.channel+" "+e.note+" "+Math.min(127,Math.max(1,(int)(e.vel*110))));}else{for(Voice v:voices)if(v.ch==e.channel&&v.n==e.note)v.release=true;if(voices.stream().noneMatch(v->v.n==e.note&&!v.release))activeNotes.remove(e.note);send("off "+e.channel+" "+e.note);}}
-        void render(){Bridge next=pending.getAndSet(null);if(next!=null){if(bridge!=null)bridge.close();bridge=next;lastProgram=-1;status="FluidSynth / local Python connected";for(Voice v:voices)if(!v.release)send("on "+v.ch+" "+v.n+" "+(int)(v.amp*110));}
-            if(lastProgram!=program){lastProgram=program;for(int ch=0;ch<5;ch++)send("program "+ch+" "+program);}
-            Event e;while((e=events.poll())!=null)apply(e);
-            if((!running||!companion||companionLevel<=0)&&companionNote>=0){apply(new Event(companionNote,3,0));companionNote=-1;}
-            short[] mic=micBlock.getAndSet(null);micPitch=micOn&&System.nanoTime()-micTime<=TimeUnit.MILLISECONDS.toNanos(250)?telemetry.micReading.pitch():0;
-            if(voiceFollow&&micOn&&micPitch>0){int n=(int)Math.round(69+12*Math.log(micPitch/440)/Math.log(2));n=Math.max(36,Math.min(84,n));int closest=n;int best=100;for(int j=-4;j<=4;j++)for(int k:new int[]{0,2,4,7,9}){int test=root+12*j+k;if(test>=36&&test<=84&&Math.abs(test-n)<best){best=Math.abs(test-n);closest=test;}}if(closest!=voiceNote){if(voiceNote>=0)apply(new Event(voiceNote,4,0));voiceNote=closest;apply(new Event(voiceNote,4,.45f));}}
-            else if(voiceNote>=0){apply(new Event(voiceNote,4,0));voiceNote=-1;}
-            // Schedule beat events at block boundary, with fractional phase carried across blocks.
-            if(running&&clock<=0){beat=(int)((samplesRendered==0?0:beat+1)%4);if(metro)clickRemaining=RATE/35;if(companion&&companionLevel>0){if(companionNote>=0)apply(new Event(companionNote,3,0));lastChoice=choose();int[] motif={0,4,7,12};companionNote=root+motif[lastChoice]+12;apply(new Event(companionNote,3,companionLevel*.55f));}clock+=RATE*60.0/bpm;}
-            if(running){clock-=BLOCK;frames+=BLOCK;}samplesRendered+=BLOCK;
-            byte[] synth=null;if(bridge!=null)try{synth=bridge.render();}catch(IOException ex){disconnect();}
-            List<Track> ts=List.copyOf(tracks);for(Track t:ts)if(t.reset){t.cursor=0;t.reset=false;}
-            double sum=0;for(int i=0;i<BLOCK;i++){float l=0,r=0;for(Voice v:voices){v.env+=v.release?-.004f:.006f;v.env=Math.max(0,Math.min(1,v.env));double f=440*Math.pow(2,(v.n-69)/12.0);v.phase+=2*Math.PI*f/RATE;if(v.phase>2*Math.PI)v.phase-=2*Math.PI;double a=Math.sin(v.phase),b=Math.sin(2*v.phase),c=Math.sin(3*v.phase);float value=(float)((a+.22*b+.10*c)*v.env*v.amp*.15);if(synth==null){l+=value*(v.ch==3?.85:1);r+=value;}}
-                if(synth!=null){l+=sample(synth,i*4)/32768f;r+=sample(synth,i*4+2)/32768f;}
-                oscL+=2*Math.PI*(carrier-(binaural?beatHz/2.0:0))/RATE;oscR+=2*Math.PI*(carrier+(binaural?beatHz/2.0:0))/RATE;pulsePhase+=2*Math.PI*pulseHz/RATE;oscL%=2*Math.PI;oscR%=2*Math.PI;pulsePhase%=2*Math.PI;
-                if(binaural){l+=Math.sin(oscL)*toneLevel*.25;r+=Math.sin(oscR)*toneLevel*.25;}if(iso){double envelope=Math.pow(.5+.5*Math.sin(pulsePhase),4);double a=Math.sin(2*Math.PI*carrier*(samplesRendered-BLOCK+i)/RATE)*envelope*toneLevel*.3;l+=a;r+=a;}
-                float ph=probeHz;probeEnv=Math.max(0,Math.min(1,probeEnv+(ph>0?.004f:-.004f)));if(ph>0)lastProbe=ph;if(probeEnv>0)probePhase=(probePhase+2*Math.PI*lastProbe/RATE)%(2*Math.PI);float probe=(float)Math.sin(probePhase)*probeEnv*.09f;l+=probe;r+=probe;
-                float ref=referenceHz;refEnv=Math.max(0,Math.min(1,refEnv+(ref>0?.002f:-.002f)));if(ref>0)lastRef=ref;if(refEnv>0)refPhase=(refPhase+2*Math.PI*lastRef/RATE)%(2*Math.PI);float guide=(float)Math.sin(refPhase)*refEnv*.12f;l+=guide;r+=guide;
-                if(clickRemaining>0){double a=Math.sin(2*Math.PI*(beat==0?1500:1000)*clickRemaining/RATE)*clickRemaining/(RATE/35.0)*.12;l+=a;r+=a;clickRemaining--;}
-                if(running)for(Track t:ts)if(t.enabled){l+=sample(t.samples,t.cursor)/32768f*t.gain;r+=sample(t.samples,t.cursor+2)/32768f*t.gain;t.cursor=(t.cursor+4)%t.samples.length;}
-                if(monitor&&micOn&&mic!=null&&i<mic.length){float m=mic[i]/32768f*micLevel;if(robotVoice)m*=Math.sin(2*Math.PI*carrier*(samplesRendered-BLOCK+i)/RATE);l+=m;r+=m;}
-                l=Math.max(-1,Math.min(1,l*master));r=Math.max(-1,Math.min(1,r*master));put(output,i*4,l);put(output,i*4+2,r);float m=(l+r)*.5f;history[historyPos++%FFT]=m;mixWindow[mixPos++]=m;if(mixPos==mixWindow.length){mixPos=0;telemetry.mix.set(mixWindow.clone());}sum+=m*m;
-            }
-            voices.removeIf(v->v.release&&v.env<=0);level=(float)Math.sqrt(sum/BLOCK);if(samplesRendered%(BLOCK*4)==0){float[] x=new float[FFT];for(int i=0;i<FFT;i++)x[i]=history[(historyPos+i)%FFT];spectrum.set(fft(x));spectrumId++;}
-            synchronized(recordLock){if(recording&&recordingBuffer!=null){if(recordingBuffer.size()+output.length<=MAX_SECONDS*RATE*4)recordingBuffer.writeBytes(output);else recording=false;}}
+public final class Overtone extends JPanel {
+    static final int RATE = 48000, SECONDS = 10, CAPACITY = RATE * SECONDS;
+    static final Color INK = new Color(0xDAE3F7), MUTED = new Color(0x8997B4);
+    static final Color CYAN = new Color(0x36DFFF), VIOLET = new Color(0xA15AFF);
+    final float[] ring = new float[CAPACITY], snapshot = new float[CAPACITY];
+    int write, count;
+    volatile float[] file;
+    volatile float fileRate;
+    volatile String status = "Starting microphone…";
+    volatile boolean live = true;
+    volatile TargetDataLine input;
+    volatile int generation;
+    final Timer timer = new Timer(33, e -> {if(live) repaint();});
+    final JButton open = new JButton("Open WAV"), mic = new JButton("Live mic");
+
+    Overtone() {
+        setLayout(new BorderLayout()); setBackground(new Color(0x080B17));
+        JPanel header = new JPanel(new BorderLayout());
+        header.setOpaque(false); header.setBorder(BorderFactory.createEmptyBorder(10,24,10,24));
+        JLabel name = new JLabel("∿  Overtone"); name.setForeground(INK);
+        name.setFont(new Font("Segoe UI", Font.PLAIN, 25)); header.add(name, BorderLayout.WEST);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0)); actions.setOpaque(false);
+        for (JButton b : new JButton[]{mic,open}) {
+            b.setForeground(INK); b.setBackground(new Color(0x171D32)); b.setFocusPainted(false);
+            b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(new Color(0x313A57)), BorderFactory.createEmptyBorder(8,15,8,15)));
+            actions.add(b);
         }
-        boolean beginRecord(){if(speaker==null||!speaker.isOpen()){status="Cannot record: audio device unavailable";return false;}synchronized(recordLock){recordingBuffer=new ByteArrayOutputStream();recording=true;return true;}}
-        Track endRecord(){synchronized(recordLock){if(recordingBuffer==null)return null;byte[] a=recordingBuffer.toByteArray();recordingBuffer=null;return a.length==0?null:new Track("Take "+(tracks.size()+1),a);}}
-        void startMic(){if(micOn||micBusy)return;micBusy=true;micOn=true;Thread t=new Thread(()->{AudioFormat fmt=new AudioFormat(RATE,16,1,true,false);TargetDataLine line=null;try{Mixer.Info selected=micDevice;line=selected==null?AudioSystem.getTargetDataLine(fmt):AudioSystem.getTargetDataLine(fmt,selected);line.open(fmt,BLOCK*2*4);microphone=line;line.start();byte[] buf=new byte[BLOCK*2];float[] window=new float[Telemetry.N];int pos=0;telemetry.micReading=Telemetry.Reading.empty();telemetry.mic.set(null);while(micOn&&alive){int count=line.read(buf,0,buf.length);if(count<buf.length)continue;short[] a=new short[BLOCK];for(int i=0;i<BLOCK;i++){a[i]=sample(buf,i*2);window[pos++]=a[i]/32768f;}micBlock.set(a);micTime=System.nanoTime();if(pos==window.length){pos=0;telemetry.mic.set(window.clone());}}}catch(Exception e){status="Microphone: "+e.getMessage();}finally{if(line!=null)line.close();micOn=false;micPitch=0;microphone=null;micBusy=false;}},"microphone");t.setDaemon(true);t.start();}
-        void stopMic(){micOn=false;TargetDataLine line=microphone;if(line!=null)line.close();micBlock.set(null);micPitch=0;}
-        void shutdown(){telemetry.running=false;alive=false;stopMic();SourceDataLine s=speaker;if(s!=null)s.close();}
+        header.add(actions, BorderLayout.EAST); add(header, BorderLayout.NORTH);
+        open.addActionListener(e -> choose()); mic.addActionListener(e -> startMic());
+        getInputMap(WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_O, InputEvent.CTRL_DOWN_MASK), "open");
+        getActionMap().put("open", new AbstractAction(){public void actionPerformed(ActionEvent e){choose();}});
+        timer.start();
     }
-    static float pitch(float[] x){double power=0;for(float v:x)power+=v*v;if(power/x.length<.00005)return 0;int min=RATE/800,max=RATE/80;double[] corr=new double[max+2];for(int lag=min;lag<=max+1;lag++){double s=0,a=0,b=0;for(int i=0;i<x.length-max-2;i++){double u=x[i],v=x[i+lag];s+=u*v;a+=u*u;b+=v*v;}corr[lag]=s/Math.sqrt(a*b+1e-12);}for(int lag=min+1;lag<=max;lag++)if(corr[lag]>.8&&corr[lag]>=corr[lag-1]&&corr[lag]>=corr[lag+1])return (float)RATE/lag;return 0;}
-    static float[] fft(float[] x){int n=x.length;double[] re=new double[n],im=new double[n];for(int i=0;i<n;i++)re[i]=x[i]*(.5-.5*Math.cos(2*Math.PI*i/(n-1)));for(int i=1,j=0;i<n;i++){int bit=n>>1;while((j&bit)!=0){j^=bit;bit>>=1;}j^=bit;if(i<j){double t=re[i];re[i]=re[j];re[j]=t;}}for(int len=2;len<=n;len*=2){double theta=-2*Math.PI/len;for(int i=0;i<n;i+=len)for(int j=0;j<len/2;j++){int k=i+j,l=k+len/2;double a=Math.cos(theta*j),b=Math.sin(theta*j),u=re[l]*a-im[l]*b,v=re[l]*b+im[l]*a;re[l]=re[k]-u;im[l]=im[k]-v;re[k]+=u;im[k]+=v;}}float[] out=new float[n/2];for(int i=0;i<out.length;i++)out[i]=(float)(4*Math.hypot(re[i],im[i])/n);return out;}
-    static void selfTest()throws Exception{Telemetry.test();float[] wave=new float[FFT];for(int i=0;i<FFT;i++)wave[i]=(float)Math.sin(2*Math.PI*440*i/RATE);float[] bins=fft(wave);int peak=0;for(int i=1;i<bins.length;i++)if(bins[i]>bins[peak])peak=i;if(Math.abs(peak*RATE/(double)FFT-440)>RATE/(double)FFT)throw new AssertionError("FFT");float[] x=new float[2048];for(int i=0;i<x.length;i++)x[i]=(float)(.2*Math.sin(2*Math.PI*220*i/RATE));if(Math.abs(pitch(x)-220)>4)throw new AssertionError("pitch "+pitch(x));Engine engine=new Engine();engine.noteOn(60,0,.8f);for(int i=0;i<8;i++)engine.render();if(engine.level<=.001)throw new AssertionError("render silent");byte[] b=engine.output.clone();Track t=new Track("test",b);t.enabled=true;byte[] mix=mixTracks(List.of(t),1);File f=File.createTempFile("overtone-test",".wav");writeWav(mix,f);Track back=loadTrack(f);if(!Arrays.equals(back.samples,mix))throw new AssertionError("WAV roundtrip");f.delete();engine.reward(true);engine.panic();engine.render();if(!engine.activeNotes.isEmpty())throw new AssertionError("panic");System.out.println("PASS: FFT, pitch estimation, PCM synthesis, WAV mixing/roundtrip, panic");}
+    synchronized void append(byte[] bytes, int n) {
+        for (int i=0;i+1<n;i+=2) {
+            ring[write]=(short)((bytes[i]&255)|(bytes[i+1]<<8))/32768f;
+            write=(write+1)%CAPACITY; if(count<CAPACITY)count++;
+        }
+    }
+    synchronized void copyLive() {
+        int missing=CAPACITY-count; Arrays.fill(snapshot,0,missing,0f);
+        int start=(write-count+CAPACITY)%CAPACITY, first=Math.min(count,CAPACITY-start);
+        System.arraycopy(ring,start,snapshot,missing,first);
+        System.arraycopy(ring,0,snapshot,missing+first,count-first);
+    }
+    void stopMic() { TargetDataLine old; synchronized(this){live=false; generation++; old=input; input=null;} if(old!=null)old.close(); }
+    void startMic() {
+        stopMic(); file=null; live=true; status="Starting microphone…";
+        synchronized(this){write=0; count=0;}
+        final int ticket=generation;
+        new Thread(() -> {
+            TargetDataLine line=null;
+            try {
+                AudioFormat format=new AudioFormat(RATE,16,1,true,false);
+                line=AudioSystem.getTargetDataLine(format); line.open(format,4096);
+                synchronized(this){if(ticket!=generation || !live)return;input=line;line.start();status="Live microphone · 48 kHz";}
+                byte[] buffer=new byte[2048];
+                while(live && ticket==generation){int n=line.read(buffer,0,buffer.length);synchronized(this){if(ticket==generation && n>0)append(buffer,n);}}
+            } catch(Exception ex){synchronized(this){if(ticket==generation)status="Microphone unavailable · Open WAV to inspect audio";}}
+            finally {if(line!=null)line.close();synchronized(this){if(input==line)input=null;}}
+        },"microphone").start();
+    }
+    void choose() {
+        JFileChooser chooser=new JFileChooser(); chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("WAV audio", "wav", "wave"));
+        if(chooser.showOpenDialog(this)!=JFileChooser.APPROVE_OPTION)return;
+        File selected=chooser.getSelectedFile(); stopMic(); file=null; final int ticket=generation; status="Loading "+selected.getName(); repaint();
+        new SwingWorker<float[],Void>() {
+            float rate;
+            protected float[] doInBackground() throws Exception {
+                try(AudioInputStream original=AudioSystem.getAudioInputStream(selected)) {
+                    AudioFormat src=original.getFormat(); rate=src.getSampleRate(); int channels=src.getChannels();
+                    if(!Float.isFinite(rate)||rate<=0||channels<1||channels>32)throw new IOException("Unsupported audio format");
+                    AudioFormat pcm=new AudioFormat(rate,16,channels,true,false);
+                    try(AudioInputStream in=AudioSystem.getAudioInputStream(pcm,original)) {
+                        int frame=channels*2, max=30_000_000, size=0; float[] data=new float[65536]; byte[] b=new byte[frame*4096];
+                        for(int n;(n=in.read(b))!=-1;) {
+                            if(isCancelled() || ticket!=generation)throw new IOException("Cancelled");
+                            for(int i=0;i+frame<=n;i+=frame) {
+                                if(size==max)throw new IOException("File exceeds 30 million sample limit");
+                                if(size==data.length)data=Arrays.copyOf(data,Math.min(max,data.length*2));
+                                float sum=0; for(int c=0;c<channels;c++){int j=i+2*c;sum+=(short)((b[j]&255)|(b[j+1]<<8))/32768f;}
+                                data[size++]=sum/channels;
+                            }
+                        }
+                        if(size==0)throw new IOException("Empty audio file");return Arrays.copyOf(data,size);
+                    }
+                }
+            }
+            protected void done(){if(ticket!=generation)return;try{float[] data=get();fileRate=rate;file=data;status=selected.getName()+" · "+String.format(Locale.ROOT,"%.1f kHz",rate/1000);}
+                catch(Exception ex){file=null;status="Could not open WAV";JOptionPane.showMessageDialog(Overtone.this,ex.getCause()==null?ex.toString():ex.getCause().getMessage(),"Audio load failed",JOptionPane.ERROR_MESSAGE);}repaint();}
+        }.execute();
+    }
+    static float[] extrema(float[] a,int columns) {
+        float[] p=new float[columns*2];
+        for(int x=0;x<columns;x++) {
+            int lo=(int)((long)x*a.length/columns), hi=(int)((long)(x+1)*a.length/columns);
+            hi=Math.max(lo+1,hi); float min=1,max=-1;
+            for(int i=lo;i<hi;i++){min=Math.min(min,a[i]);max=Math.max(max,a[i]);}
+            p[2*x]=min;p[2*x+1]=max;
+        }return p;
+    }
+    static String time(double t,boolean live){if(live)return t>=-0.0001?"Now":String.format(Locale.ROOT,"%.0f s",t);if(t<60)return String.format(Locale.ROOT,"%.1f s",t);return String.format(Locale.ROOT,"%d:%02d",(int)t/60,(int)t%60);}
+    @Override protected void paintComponent(Graphics graphics){
+        super.paintComponent(graphics); Graphics2D g=(Graphics2D)graphics.create();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        int w=getWidth(),h=getHeight(),left=85,top=112,right=w-33,bottom=h-76;
+        g.setPaint(new GradientPaint(0,0,new Color(0x080B16),w,h,new Color(0x111025)));g.fillRect(0,0,w,h);
+        g.setColor(new Color(0x20263C));g.drawLine(0,60,w,60);
+        g.setFont(new Font("Segoe UI",Font.PLAIN,13)); g.setColor(new Color(0x48DCC6));if(status.startsWith("Microphone unavailable")||status.startsWith("Could not"))g.setColor(new Color(0xE9AA67));g.fillOval(left,77,8,8);g.setColor(MUTED);g.drawString(status,left+18,85);
+        if(right<=left||bottom<=top){g.dispose();return;}
+        int pw=right-left,ph=bottom-top; double mid=(top+bottom)/2.0, half=ph/2.0;
+        float[] a=file; boolean scrolling=live; if(a==null){if(scrolling){copyLive();a=snapshot;}else a=new float[]{0};}
+        double duration=scrolling?SECONDS:(file==null?0:a.length/fileRate);
+        for(int i=0;i<=10;i++){
+            int y=top+ph*i/10;g.setColor(i==5?new Color(0x404C6A):new Color(0x1C2339));g.drawLine(left,y,right,y);
+            String label=String.format(Locale.ROOT,"%.2f",1-i*.2);g.setColor(MUTED);g.drawString(label,left-12-g.getFontMetrics().stringWidth(label),y+4);
+            int x=left+pw*i/10;g.setColor(new Color(0x1C2339));g.drawLine(x,top,x,bottom);
+            if(i==0||i==10||pw>=700||i%2==0){String s=time(duration*i/10-(scrolling?duration:0),scrolling);g.setColor(MUTED);g.drawString(s,x-g.getFontMetrics().stringWidth(s)/2,bottom+24);}
+        }
+        g.setColor(new Color(0x4C5D7E));g.drawLine(left,top,left,bottom);g.drawLine(left,bottom,right,bottom);
+        g.setColor(INK);g.drawString("Time",(left+right-g.getFontMetrics().stringWidth("Time"))/2,bottom+51);
+        Graphics2D label=(Graphics2D)g.create();label.rotate(-Math.PI/2);label.drawString("Amplitude",-(top+bottom+label.getFontMetrics().stringWidth("Amplitude"))/2,23);label.dispose();
+        int columns=Math.max(2,(int)Math.ceil(pw*g.getTransform().getScaleX()));
+        Shape clip=g.getClip();g.clipRect(left,top,pw+1,ph+1);
+        if(a.length>=columns){
+            float[] p=extrema(a,columns);Path2D.Double outline=new Path2D.Double();
+            for(int x=0;x<columns;x++){double xx=left+(double)x*pw/(columns-1), yy=mid-p[2*x+1]*half;if(x==0)outline.moveTo(xx,yy);else outline.lineTo(xx,yy);}
+            for(int x=columns-1;x>=0;x--)outline.lineTo(left+(double)x*pw/(columns-1),mid-p[2*x]*half);outline.closePath();
+            g.setPaint(new LinearGradientPaint(left,0,right,0,new float[]{0,.5f,1},new Color[]{CYAN,VIOLET,CYAN}));
+            g.setComposite(AlphaComposite.SrcOver.derive(.09f));g.setStroke(new BasicStroke(9,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));g.draw(outline);
+            g.setComposite(AlphaComposite.SrcOver.derive(.19f));g.setStroke(new BasicStroke(3,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));g.draw(outline);
+            g.setComposite(AlphaComposite.SrcOver.derive(.78f));g.fill(outline);g.setComposite(AlphaComposite.SrcOver);g.setStroke(new BasicStroke(.7f));g.draw(outline);
+        }else{
+            Path2D.Double path=new Path2D.Double();for(int i=0;i<a.length;i++){double x=left+(double)i*pw/Math.max(1,a.length-1),y=mid-a[i]*half;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}if(a.length==1)path.lineTo(right,mid-a[0]*half);
+            g.setColor(CYAN);g.setStroke(new BasicStroke(1.3f));g.draw(path);
+        }
+        g.setClip(clip);g.dispose();
+    }
+    public static void main(String[] args){SwingUtilities.invokeLater(()->{
+        JFrame f=new JFrame("Overtone");Overtone view=new Overtone();f.setContentPane(view);f.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+        f.addWindowListener(new WindowAdapter(){public void windowClosed(WindowEvent e){view.stopMic();view.timer.stop();}});
+        f.setMinimumSize(new Dimension(640,400));f.setSize(1280,780);f.setLocationRelativeTo(null);f.setVisible(true);view.startMic();
+    });}
 }

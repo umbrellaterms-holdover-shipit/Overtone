@@ -1,42 +1,17 @@
-# Overtone • Build 0002
+# Overtone — Amplitude
 
-An offline, playable sound field. Windows / IntelliJ IDEA / JDK 17 or later. No Gradle, Maven, JavaFX, LWJGL downloads or bundled dependencies. The desktop is Java Swing + Java Sound. Optional FluidSynth uses the Python installation you already have; the app never installs anything or accesses the network.
+A deliberate reset to one beautiful, high-resolution amplitude graph.
 
-## Run
+Open this project in IntelliJ IDEA with JDK 17 or newer and run `Overtone.java` (the existing Overtone run configuration). Or double-click Run.bat with a JDK on PATH.
 
-Extract the entire folder. Open the Overtone directory as a project in IDEA. Select an installed Project SDK if prompted (17+; 21 is fine), then run the included Overtone run configuration or the green arrow next to `main()` in `src/Overtone.java`. The working directory should be the project root. Alternatively, double-click Run.bat if Java is on PATH. Overtone.jar is a precompiled Java 17 executable, not an installer.
+- Starts with the default microphone, a rolling ten-second 48 kHz signed PCM waveform. No microphone monitoring or playback.
+- Open WAV (Ctrl+O) displays the entire file, downmixed to mono and decoded to 16-bit PCM using Java Sound. The import limit is 30 million frames (about 10 minutes at 48 kHz). Supported formats depend on Java Sound.
+- Live mic returns to capture. Silence is real silence, not demo data.
+- Cyan/violet gradient, layered glow, antialiased paths, fixed -1 to +1 axis, and one min/max bucket per physical display pixel. For short audio files, each actual sample is plotted.
+- Java2D and Java Sound only. No downloads or Python dependencies.
 
-## New in Build 0002: Voice telemetry
+The previous mixer, telemetry and synthesis features remain in Git history (parent commit 99dec71b9400a6cb2b9e5a5b1dbb32de6838bf00). Generated binaries are no longer tracked.
 
-The supplied Wavelet Telemetry Workbench (Pitchbench) is now a native Java tab in Overtone. No pygame, PyAudio, NumPy or YAML is needed for telemetry. The original sound field, mixer and optional Python bridge remain available.
+## Validation
 
-- Select **Voice telemetry** and enable the microphone. Alternatively select **Live mix** to examine the same post-master signal that is recorded. The microphone is not monitored unless explicitly enabled in the conductor controls.
-- The nine plots show pitch/amplitude trajectory, radial harmonic balance, amplitude stability, amplitude RMS, pitch stability, pitch history, frequency distribution, target gauge and eight harmonic strengths.
-- **Hear target** plays a quiet reference sine into the same mixer; it stays on until toggled off or Panic. With headphones and microphone input, try matching the target vocally. The gauge measures cents, with ±100 cents across the arc. Match current pitch rounds the current estimate to the nearest whole hertz. Select your capture device under Voice / Input; changing devices stops capture, so enable the microphone again.
-- The history slider retains 10–500 analyzed frames, approximately 0.9–46 seconds if analysis keeps up. Changing inputs clears history. Analysis uses 4096 samples at 44.1 kHz (about 93 ms per window); it runs on a daemon worker and drops outdated windows if it falls behind. No hardware/device access is needed by the analysis functions.
-- Pitch uses a YIN-style normalized periodicity estimate, not strongest FFT bin, with a nominal 65–1100 Hz range. Silence and uncertain estimates produce no pitch. The harmonics are approximate local FFT peaks around multiples of the estimate. RMS is normalized full scale, pitch variation excludes unvoiced frames, and spectrum bars use a fixed dB scale. Polyphonic music may not have a meaningful single fundamental. Confidence is a heuristic, not a calibrated probability.
-- The existing pitch-following synth now shares this estimator. It still does not preserve the recorded voice or perform true AutoTune.
-- Improved dark theme, control sizing and tab-specific gaze release. The reference tone and frequency probe fade out rather than freezing their waveform at release.
-
-### Build 0002 validation
-
-Compiled with `javac --release 17`, executed original audio regression tests and new telemetry tests for silence, noise, DC offset, low/high pitch, stronger second harmonic, bounded history. A virtual-display UI smoke test checked both tabs, telemetry rendering with a synthetic 220 Hz signal, and reference toggle/release. No Windows physical audio hardware, camera, local Python/FluidSynth or FFmpeg was available. No LWJGL/JavaFX jars were provided to this runtime; the tested Java Sound/Java2D path is retained rather than adding unverified dependencies. No internet downloads are required.
-
-## Play
-
-- The companion starts automatically. Pause transport or turn it off for silence. Master volume defaults to 30%; set your hardware volume low before using headphones.
-- Hold A S D F G H J K, or click/drag across the colored pads. Change root and tempo on the right. The scale is major pentatonic. Vertical pad position sets attack velocity. Click/drag in the spectrogram to hear a quiet frequency probe. Release to stop.
-- Turn on the metronome, binaural or isochronic generators independently. Binaural carrier/difference are stereo; headphones are necessary for the intended binaural effect. No health effects are claimed. The isochronic generator uses a smooth pulsed envelope.
-- The companion chooses notes from four alternatives using a reward-weighted policy. + and - change future probabilities for the most recent choice; this is a small online bandit, not the original Violint code. Learning is session-only. Its level changes subsequent notes. Tempo changes apply to subsequent scheduled beats.
-- Record mix captures the actual post-master output for up to 5 minutes. Stop to create a muted loop. Enable it and layer more live sound over it, or import a WAV. Track gain, restart, save and remove are per-track. Record again to bounce the whole live mix. Tracks and learning are in memory; save takes before closing. WAV export mixes enabled tracks from their beginnings, for the length of the longest enabled track, looping shorter ones; live instruments are excluded from this offline export, so record them first. Imported audio is converted to 44.1 kHz stereo signed PCM when Java Sound supports the source format.
-- Connect FluidSynth: choose your existing `.sf2` file and specify the Python executable that can already `import fluidsynth`. Default path is the previously used `C:\SoundFonts\GeneralUser-GS.sf2` (not confirmed). Click Connect. The Python process supplies PCM to Java; it does not open a separate sound device. Patches apply to FluidSynth, not the fallback oscillator. If the worker fails, Java returns to local synthesis. Errors during worker startup point to a temporary log. No soundfile package is used.
-- Enable mic explicitly. Voice follows pitch drives the synthesizer with a scale-snapped estimate of your live fundamental frequency. It is NOT audio-preserving AutoTune. Monitor mic enables the actual input mix; use headphones to avoid feedback. Robot voice applies ring modulation at the carrier frequency. Mic monitoring is a basic best-effort, block-based prototype, not a low-latency professional vocal processor.
-- Dwell-to-play: mouse hover triggers a pad after about 250 ms. Optional coordinate file accepts `x y` in normalized [0,1] coordinates relative to the sound field (top-left origin); update it continuously (ideally atomic replacement). After 750 ms without a new valid reading, the note releases. This is an adapter contract, not a direct port of forbanTearny. No camera permission is requested by Overtone.
-- Export mix: choose `.wav` for native export, or a new `.mp3`/`.flac` filename to use Python and your existing FFmpeg on PATH. If FFmpeg is elsewhere, set the OVERTONE_FFMPEG environment variable before launching or edit FFMPEG in synth.py. Non-WAV exports never overwrite files.
-- Panic releases active notes; the companion can resume at its next beat unless disabled. Pausing transport freezes clock and tracks, not manual instruments or tone generators. Exit closes audio devices and the worker.
-
-## Scope / validation
-
-The Java fallback synth works independently of Python. This build uses only standard Java deliberately to minimize bandwidth and classpath setup. The Python bridge is optional. Actual Windows speakers, microphones, native FluidSynth, existing gaze tracker, and FFmpeg codecs were not available for end-to-end testing here. Automated tests cover FFT peak detection, synthetic pitch detection, local PCM rendering, mixing, WAV write/read, and panic. The UI was launched under a virtual Linux display. The Python file syntax was checked; real FluidSynth native behavior remains unverified. No original Violint or gaze tracker implementation has been copied. No session persistence yet; long recordings use RAM.
-
-To run the Java tests from IDEA, add `--test` to a duplicate run configuration's program arguments. Or run `java -jar Overtone.jar --test` from the project folder.
+Compile with `javac --release 17 -d out src/Overtone.java`. Local headless tests covered signed PCM, rolling buffer ordering, extrema and drawing. Physical microphone and Windows display behavior still need verification.
