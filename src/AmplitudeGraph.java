@@ -8,14 +8,14 @@ final class AmplitudeGraph extends JPanel {
     static final float[] EMPTY={0};
     AudioSources.Source source;
     float[] lastFrame,cachedSamples,cachedPeaks;
-    int cachedColumns;
+    int cachedColumns;boolean fit=true;
     String lastStatus="";
     AmplitudeGraph(){setBackground(Overtone.BG);setMinimumSize(new Dimension(0,0));}
     static float[] extrema(float[] a,int columns) {
         float[] p=new float[columns*2];
         for(int x=0;x<columns;x++) {
             int lo=(int)((long)x*a.length/columns), hi=(int)((long)(x+1)*a.length/columns);
-            hi=Math.max(lo+1,hi); float min=1,max=-1;
+            hi=Math.max(lo+1,hi); float min=Float.POSITIVE_INFINITY,max=Float.NEGATIVE_INFINITY;
             for(int i=lo;i<hi;i++){min=Math.min(min,a[i]);max=Math.max(max,a[i]);}
             p[2*x]=min;p[2*x+1]=max;
         }return p;
@@ -25,17 +25,19 @@ final class AmplitudeGraph extends JPanel {
         super.paintComponent(graphics); Graphics2D g=(Graphics2D)graphics.create();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        int w=getWidth(),h=getHeight(),left=w<350?45:68,top=34,right=w-18,bottom=h-42;
+        int w=getWidth(),h=getHeight(),left=w<350?55:78,top=34,right=w-18,bottom=h-42;
         g.setPaint(new GradientPaint(0,0,new Color(0x080B16),w,h,new Color(0x111025)));g.fillRect(0,0,w,h);
         
         String status=source==null?"No source":source.status;lastStatus=status;lastFrame=source==null?null:source.frame;g.setFont(new Font("Segoe UI",Font.PLAIN,11)); g.setColor(new Color(0x48DCC6));if(status.startsWith("Microphone unavailable")||status.startsWith("Could not"))g.setColor(new Color(0xE9AA67));g.fillOval(12,12,7,7);g.setColor(MUTED);g.drawString(status,24,19);
         if(right<=left||bottom<=top){g.dispose();return;}
         int pw=right-left,ph=bottom-top; double mid=(top+bottom)/2.0, half=ph/2.0;
         boolean scrolling=source!=null&&source.live;float[] a=lastFrame==null||lastFrame.length==0?EMPTY:lastFrame;
+        double scale=1; if(fit){double peak=0;for(float v:a)peak=Math.max(peak,Math.abs(v));scale=Math.max(.01,Math.pow(10,Math.ceil(Math.log10(Math.max(.001,peak))*3)/3));}
+        half/=scale;
         double duration=scrolling?AudioSources.SECONDS:(source==null||a==EMPTY?0:a.length/source.rate);
         int ticks=ph<180?4:10;for(int i=0;i<=ticks;i++){
             int y=top+ph*i/ticks;g.setColor(i==ticks/2?new Color(0x404C6A):new Color(0x1C2339));g.drawLine(left,y,right,y);
-            String label=String.format(Locale.ROOT,"%.2f",1-i*2.0/ticks);g.setColor(MUTED);g.drawString(label,left-12-g.getFontMetrics().stringWidth(label),y+4);
+            String label=String.format(Locale.ROOT,scale<.1?"%.3f":"%.2f",scale*(1-i*2.0/ticks));g.setColor(MUTED);g.drawString(label,left-12-g.getFontMetrics().stringWidth(label),y+4);
             int x=left+pw*i/ticks;g.setColor(new Color(0x1C2339));g.drawLine(x,top,x,bottom);
             if(i==0||i==ticks||pw>=650||i%2==0&&pw>=280){String s=time(duration*i/ticks-(scrolling?duration:0),scrolling);g.setColor(MUTED);g.drawString(s,x-g.getFontMetrics().stringWidth(s)/2,bottom+18);}
         }
