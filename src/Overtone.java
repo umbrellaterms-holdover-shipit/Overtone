@@ -39,7 +39,7 @@ public final class Overtone extends JPanel {
     }
     static JButton button(String text){JButton b=new JButton(text);b.setForeground(INK);b.setBackground(PANEL);b.setFocusPainted(false);b.setContentAreaFilled(false);b.setOpaque(true);b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(EDGE),BorderFactory.createEmptyBorder(6,10,6,10)));return b;}
     static void item(JPopupMenu menu,String text,Runnable action){JMenuItem i=new JMenuItem(text);i.addActionListener(e->action.run());menu.add(i);}
-    void tick(){sources.refresh();for(ProcessorPane p:panes)if(p.isShowing())p.refresh();}
+    void tick(){sources.refresh();for(ProcessorPane p:panes)if(p.isShowing()||p.seeker!=null)p.refresh();}
     void select(ProcessorPane p){active=p;if(p!=null&&p.group!=null&&p.group.getSelectedComponent()!=p)p.group.setSelectedComponent(p);for(Group g:groups)g.setBorder(BorderFactory.createLineBorder(p!=null&&g==p.group?ACTIVE:EDGE));}
     final class Group extends JTabbedPane {
         Group(){super(TOP,SCROLL_TAB_LAYOUT);setUI(new Chrome.Tabs());setBackground(PANEL);setForeground(INK);setMinimumSize(new Dimension(100,90));groups.add(this);addChangeListener(e->{if(!mutating&&getSelectedComponent() instanceof ProcessorPane p)select(p);});}

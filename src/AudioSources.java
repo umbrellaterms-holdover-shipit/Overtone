@@ -31,6 +31,14 @@ final class AudioSources {
         synchronized void append(byte[] b,int n){for(int i=0;i+1<n;i+=2){ring[write]=(short)((b[i]&255)|(b[i+1]<<8))/32768f;write=(write+1)%ring.length;if(count<ring.length)count++;totalSamples++;}revision++;}
         synchronized void snapshot(){if(shown==revision||ring.length==0)return;int size=Math.min(ring.length,Math.round(rate*SECONDS)),available=Math.min(count,size);float[] out=frame.length==size?frame:new float[size];int missing=size-available;Arrays.fill(out,0,missing,0);int start=(write-available+ring.length)%ring.length,first=Math.min(available,ring.length-start);System.arraycopy(ring,start,out,missing,first);System.arraycopy(ring,0,out,missing+first,available-first);frame=out;shown=revision;}
         synchronized long samplePosition(){return live?totalSamples:frame.length;}
+        synchronized float[] copyRange(long start,int length){
+            if(start<0||length<1)return null;
+            if(!live){float[] data=frame;if(start+length>data.length)return null;return Arrays.copyOfRange(data,(int)start,(int)start+length);}
+            if(ring.length==0||start<totalSamples-count||start+length>totalSamples)return null;
+            float[] result=new float[length];int index=(int)Math.floorMod((long)write-(totalSamples-start),ring.length),first=Math.min(length,ring.length-index);
+            System.arraycopy(ring,index,result,0,first);System.arraycopy(ring,0,result,first,length-first);return result;
+        }
+        synchronized long earliestSample(){return live?totalSamples-count:0;}
         synchronized float[] circularPeaks(long end,int length,int bins){
             if(length<1||bins<1||end<length)return null;
             if(live){if(end>totalSamples||end-length<totalSamples-count||ring.length==0)return null;int start=(int)Math.floorMod((long)write-(totalSamples-end)-length,ring.length);return Sidewinder.peaks(ring,start,length,bins);}

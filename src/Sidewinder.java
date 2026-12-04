@@ -19,6 +19,14 @@ final class Sidewinder extends JPanel {
     float configuredRate=48000;
     float[] capture, wavFrame;
     boolean updating;
+    final CentroidTrail trail=new CentroidTrail();
+    final JComboBox<CentroidTrail.Mass> massMode=new JComboBox<>(CentroidTrail.Mass.values());
+    final JComboBox<String> viewMode=new JComboBox<>(new String[]{"Trajectory","Both","Waveform"});
+    final JSpinner persistence=new JSpinner(new SpinnerNumberModel(10.0,.1,120.0,1.0));
+    final JSpinner sensitivity=new JSpinner(new SpinnerNumberModel(2.0,.1,50.0,.5));
+    final JSpinner inertia=new JSpinner(new SpinnerNumberModel(0.0,0.0,10.0,.05));
+    final JCheckBox decay=new JCheckBox("Fade",true);
+    long lastWaveEnd=-1;
     Sidewinder(){
         super(new BorderLayout(6,6));setBackground(Overtone.BG);setMinimumSize(new Dimension(0,0));
         JPanel west=new JPanel(new BorderLayout(2,2));west.setBackground(Overtone.PANEL);
@@ -43,6 +51,14 @@ final class Sidewinder extends JPanel {
         bind(lengthText,()->{String t=lengthText.getText().trim().toLowerCase(Locale.ROOT);
             if(t.matches(".*\\s*samples?$")){double n=Double.parseDouble(t.replaceFirst("\\s*samples?$","").trim());if(!Double.isFinite(n)||n!=Math.rint(n))throw new IllegalArgumentException();explicitSamples=Math.max(1,Math.min(maxSamples(configuredRate),(long)n));}
             else{lengthSeconds=clamp(parseSeconds(t),1.0/configuredRate,25);explicitSamples=0;}changed();});
+        JPanel tools=new JPanel(new GridLayout(2,1));tools.setBackground(Overtone.PANEL);
+        JPanel first=new JPanel(new FlowLayout(FlowLayout.LEFT,5,2)),second=new JPanel(new FlowLayout(FlowLayout.LEFT,5,2));first.setOpaque(false);second.setOpaque(false);
+        JButton clear=Overtone.button("Clear trace");clear.addActionListener(e->{resetTrace();refresh();});
+        first.add(label("View"));first.add(viewMode);first.add(label("Mass"));first.add(massMode);first.add(clear);
+        second.add(label("History (s)"));second.add(persistence);second.add(label("Gain"));second.add(sensitivity);second.add(label("Inertia (s)"));second.add(inertia);decay.setForeground(Overtone.INK);decay.setOpaque(false);second.add(decay);
+        tools.add(first);tools.add(second);add(tools,BorderLayout.NORTH);
+        massMode.addActionListener(e->{resetTrace();refresh();});inertia.addChangeListener(e->{resetTrace();refresh();});
+        viewMode.addActionListener(e->refresh());persistence.addChangeListener(e->refresh());sensitivity.addChangeListener(e->scope.repaint());decay.addActionListener(e->scope.repaint());
         syncControls();
     }
     static JLabel label(String text){JLabel l=new JLabel(text,SwingConstants.CENTER);l.setForeground(Overtone.INK);return l;}
@@ -62,8 +78,10 @@ final class Sidewinder extends JPanel {
         intervalText.setText(String.format(Locale.ROOT,"%.6g s",intervalSeconds));
         lengthText.setText(explicitSamples>0?sampleLength()+" samples":String.format(Locale.ROOT,"%.6g s",sampleLength()/(double)configuredRate));
     }finally{updating=false;}}
-    void changed(){lastEnd=-1;capture=null;syncControls();refresh();scope.repaint();}
-    void setSource(AudioSources.Source next){source=next;generation=-1;wavStart=-1;wavFrame=null;lastEnd=-1;capture=null;refresh();scope.repaint();}
+    void resetTrace(){trail.clear();lastEnd=-1;lastWaveEnd=-1;capture=null;}
+    double value(JSpinner spinner){return ((Number)spinner.getValue()).doubleValue();}
+    void changed(){resetTrace();syncControls();refresh();scope.repaint();}
+    void setSource(AudioSources.Source next){source=next;generation=-1;wavStart=-1;wavFrame=null;resetTrace();refresh();scope.repaint();}
     static long latestEnd(long available,int n,long hop){return available<n?-1:n+(available-n)/hop*hop;}
     static float[] peaks(float[] data,int start,int n,int bins){
         int k=Math.min(n,bins);float[] out=new float[2*k];
@@ -75,7 +93,7 @@ final class Sidewinder extends JPanel {
     void refresh(){
         if(source==null)return;
         if(generation!=source.generation||configuredRate!=source.rate||(!source.live&&wavFrame!=source.frame)){
-            generation=source.generation;configuredRate=source.rate;wavFrame=source.live?null:source.frame;wavStart=-1;lastEnd=-1;capture=null;syncControls();
+            generation=source.generation;configuredRate=source.rate;wavFrame=source.live?null:source.frame;wavStart=-1;resetTrace();syncControls();
         }
         int n=sampleLength();long hop=Math.max(1,Math.round(intervalSeconds*configuredRate));
         long available=source.samplePosition(),end;
@@ -83,13 +101,26 @@ final class Sidewinder extends JPanel {
         else{if(available>=n&&wavStart<0)wavStart=System.nanoTime();
             long elapsed=wavStart<0?0:(long)((System.nanoTime()-wavStart)*1e-9*configuredRate);
             end=available<n?-1:latestEnd(n+Math.min(available-n,elapsed),n,hop);}
-        if(end>=n&&end!=lastEnd){float[] next=source.circularPeaks(end,n,BINS);if(next!=null){capture=next;capturedLength=n;lastEnd=end;}}
-        scope.repaint();
+        if(end>=n){
+            long first=lastEnd<0?end:lastEnd+hop;
+            long earliest=source.earliestSample()+n;
+            if(first<earliest||end-first>=256*hop){trail.clear();first=Math.max(first,end-255*hop);if(first<earliest)first+=((earliest-first+hop-1)/hop)*hop;}
+            for(long next=first;next<=end;next+=hop){if(!trail.capture(source,next,n,(CentroidTrail.Mass)massMode.getSelectedItem(),value(inertia),configuredRate)){trail.clear();lastEnd=-1;break;}lastEnd=next;}
+            trail.prune(end,Math.round(value(persistence)*configuredRate));
+            if(viewMode.getSelectedIndex()!=0&&end!=lastWaveEnd&&scope.isShowing()){float[] next=source.circularPeaks(end,n,BINS);if(next!=null){capture=next;capturedLength=n;lastWaveEnd=end;}}
+        }
+        if(scope.isShowing())scope.repaint();
     }
     final class Scope extends JPanel {
         Scope(){setBackground(Overtone.BG);setMinimumSize(new Dimension(0,0));}
         void point(Path2D p,double cx,double cy,double zero,double spread,double angle,float v,boolean move){
             double r=zero+spread*v,x=cx+Math.sin(angle)*r,y=cy-Math.cos(angle)*r;if(move)p.moveTo(x,y);else p.lineTo(x,y);
+        }
+        void drawTrail(Graphics2D g,double cx,double cy,double r){
+            double gain=value(sensitivity),keep=value(persistence)*configuredRate;CentroidTrail.Point prev=null;
+            Shape old=g.getClip();g.clip(new Ellipse2D.Double(cx-r,cy-r,2*r,2*r));g.setStroke(new BasicStroke(1.6f,BasicStroke.CAP_ROUND,BasicStroke.JOIN_ROUND));
+            for(CentroidTrail.Point p:trail.points){if(prev!=null){double age=decay.isSelected()?Math.max(.08,1-(lastEnd-p.end())/keep):1;g.setColor(new Color(70,235,205,(int)(255*age)));g.draw(new Line2D.Double(cx+prev.x()*gain*r,cy+prev.y()*gain*r,cx+p.x()*gain*r,cy+p.y()*gain*r));}prev=p;}
+            if(prev!=null){g.setColor(new Color(120,255,220));double x=cx+prev.x()*gain*r,y=cy+prev.y()*gain*r;g.fill(new Ellipse2D.Double(x-2.5,y-2.5,5,5));}g.setClip(old);
         }
         @Override protected void paintComponent(Graphics graphics){
             super.paintComponent(graphics);Graphics2D g=(Graphics2D)graphics.create();
@@ -102,6 +133,8 @@ final class Sidewinder extends JPanel {
             for(int i=-2;i<=2;i++){double rad=zero+spread*i/2;g.setColor(i==0?Overtone.MUTED:GRID);g.draw(new Ellipse2D.Double(cx-rad,cy-rad,rad*2,rad*2));}
             g.setColor(GRID);for(int i=0;i<12;i++){double t=i*Math.PI/6;g.draw(new Line2D.Double(cx,cy,cx+Math.sin(t)*r,cy-Math.cos(t)*r));}
             g.setColor(Overtone.MUTED);g.drawString("0°",(float)cx+3,(float)(cy-r-3));g.drawString("0 amplitude",(float)(cx+4),(float)(cy-zero+12));
+            if(viewMode.getSelectedIndex()!=2)drawTrail(g,cx,cy,r);
+            if(viewMode.getSelectedIndex()==0){if(trail.points.isEmpty()){g.setColor(Overtone.INK);g.drawString("Waiting for a complete capture",8,h-8);}else{g.setColor(Overtone.MUTED);g.drawString(trail.points.size()+" captured vertices",8,h-8);}g.dispose();return;}
             float[] values=capture;if(values==null){g.setColor(Overtone.INK);String message=source!=null&&!source.live&&source.frame.length>0&&source.frame.length<n?"WAV shorter than capture length":"Waiting for a complete capture";g.drawString(message,(float)Math.max(2,cx-g.getFontMetrics().stringWidth(message)/2.0),(float)cy);g.dispose();return;}
             int k=values.length/2;g.setColor(TRACE);g.setStroke(new BasicStroke(1.2f));
             if(k==1){double rad=zero+spread*values[0];g.draw(new Ellipse2D.Double(cx-rad,cy-rad,2*rad,2*rad));}
