@@ -13,15 +13,17 @@ final class AudioSources {
     Source wav(File file){String key="wav:"+file.getAbsolutePath();Source existing=entries.get(key);if(existing!=null&&!existing.status.startsWith("Could not"))return existing;Source s=new Source(file.getName(),file);entries.put(key,s);s.load(file);return s;}
     void refresh(){for(Source s:entries.values())if(s.live&&s.users>0)s.snapshot();}
     void close(){for(Source s:entries.values())s.stop();}
+    Source mixOutput(String name){Source s=new Source(name,(Mixer.Info)null);s.derived=true;s.ring=new float[48000*HISTORY_SECONDS];s.status=name+" · stereo mix (mono view)";entries.put("mix:"+name,s);return s;}
+    void removeMix(Source s){entries.values().remove(s);s.status="Mixer closed";synchronized(s){Arrays.fill(s.ring,0);s.count=s.write=0;s.totalSamples=0;s.generation++;s.revision++;s.snapshot();}}
     static final class Source {
-        final String name;final boolean live;final Mixer.Info device;
+        final String name;final boolean live;boolean derived;final Mixer.Info device;
         int users;volatile int generation;volatile TargetDataLine input;volatile String status;volatile float rate=48000;
         float[] ring=new float[0];volatile float[] frame=new float[0];int write,count;long revision,shown=-1,totalSamples;
         Source(String name,Mixer.Info device){this.name=name;this.device=device;live=true;status="Microphone idle";}
         Source(String name,File file){this.name=name;device=null;live=false;status="Loading "+name;}
-        void retain(){if(users++==0&&live)start();}
-        void release(){if(users>0&&--users==0&&live)stop();}
-        void restart(){if(live&&users>0){stop();start();}}
+        void retain(){if(users++==0&&live&&!derived)start();}
+        void release(){if(users>0&&--users==0&&live&&!derived)stop();}
+        void restart(){if(live&&!derived&&users>0){stop();start();}}
         synchronized void append(byte[] b,int n){for(int i=0;i+1<n;i+=2){ring[write]=(short)((b[i]&255)|(b[i+1]<<8))/32768f;write=(write+1)%ring.length;if(count<ring.length)count++;totalSamples++;}revision++;}
         synchronized void snapshot(){if(shown==revision||ring.length==0)return;int size=Math.min(ring.length,Math.round(rate*SECONDS)),available=Math.min(count,size);float[] out=frame.length==size?frame:new float[size];int missing=size-available;Arrays.fill(out,0,missing,0);int start=(write-available+ring.length)%ring.length,first=Math.min(available,ring.length-start);System.arraycopy(ring,start,out,missing,first);System.arraycopy(ring,0,out,missing+first,available-first);frame=out;shown=revision;}
         synchronized long samplePosition(){return live?totalSamples:frame.length;}
@@ -30,12 +32,13 @@ final class AudioSources {
             if(live){if(end>totalSamples||end-length<totalSamples-count||ring.length==0)return null;int start=(int)Math.floorMod((long)write-(totalSamples-end)-length,ring.length);return Sidewinder.peaks(ring,start,length,bins);}
             float[] samples=frame;if(end>samples.length)return null;return Sidewinder.peaks(samples,(int)end-length,length,bins);
         }
+        synchronized void appendMix(float[] l,float[] r){for(int i=0;i<l.length;i++){ring[write]=(l[i]+r[i])*.5f;write=(write+1)%ring.length;if(count<ring.length)count++;}totalSamples+=l.length;revision++;}
         void start(){final int ticket; synchronized(this){ticket=++generation;status="Starting microphone…";frame=new float[0];ring=new float[0];count=write=0;totalSamples=0;revision++;}Thread worker=new Thread(()->capture(ticket),"capture-"+name);worker.setDaemon(true);worker.start();}
         void capture(int ticket){TargetDataLine line=null;try{Exception failure=null;for(int hz:new int[]{48000,44100}){if(ticket!=generation)return;try{AudioFormat format=new AudioFormat(hz,16,1,true,false);DataLine.Info info=new DataLine.Info(TargetDataLine.class,format);line=(TargetDataLine)(device==null?AudioSystem.getLine(info):AudioSystem.getMixer(device).getLine(info));line.open(format,4096);break;}catch(Exception ex){failure=ex;if(line!=null)line.close();line=null;}}if(line==null)throw new IOException("No supported capture format",failure);
                 synchronized(this){if(ticket!=generation)return;rate=line.getFormat().getSampleRate();ring=new float[Math.round(rate*HISTORY_SECONDS)];revision++;write=count=0;input=line;line.start();status=name+" · "+String.format(Locale.ROOT,"%.1f kHz",rate/1000);}
                 byte[] buffer=new byte[2048];while(ticket==generation){int n=line.read(buffer,0,buffer.length);if(n<=0)break;synchronized(this){if(ticket==generation)append(buffer,n);}}if(ticket==generation)status="Microphone stopped";
             }catch(Exception ex){if(ticket==generation)status="Microphone unavailable · "+name;}finally{if(line!=null)line.close();synchronized(this){if(input==line)input=null;}}}
-        void stop(){TargetDataLine old;synchronized(this){generation++;old=input;input=null;status="Microphone idle";}if(old!=null){Thread closer=new Thread(old::close,"close-microphone");closer.setDaemon(true);closer.start();}}
+        void stop(){if(derived)return;TargetDataLine old;synchronized(this){generation++;old=input;input=null;status="Microphone idle";}if(old!=null){Thread closer=new Thread(old::close,"close-microphone");closer.setDaemon(true);closer.start();}}
         void load(File selected){new SwingWorker<float[],Void>(){float decodedRate;protected float[] doInBackground()throws Exception{try(AudioInputStream original=AudioSystem.getAudioInputStream(selected)){AudioFormat src=original.getFormat();decodedRate=src.getSampleRate();int channels=src.getChannels();if(!Float.isFinite(decodedRate)||decodedRate<=0||channels<1||channels>32)throw new IOException("Unsupported audio format");AudioFormat pcm=new AudioFormat(decodedRate,16,channels,true,false);try(AudioInputStream in=AudioSystem.getAudioInputStream(pcm,original)){int stride=channels*2,max=30_000_000,size=0;float[] data=new float[65536];byte[] b=new byte[stride*4096];for(int n;(n=in.read(b))!=-1;){for(int i=0;i+stride<=n;i+=stride){if(size==max)throw new IOException("File exceeds 30 million frames");if(size==data.length)data=Arrays.copyOf(data,Math.min(max,data.length*2));float sum=0;for(int c=0;c<channels;c++){int j=i+2*c;sum+=(short)((b[j]&255)|(b[j+1]<<8))/32768f;}data[size++]=sum/channels;}}if(size==0)throw new IOException("Empty file");return Arrays.copyOf(data,size);}}}protected void done(){try{float[] data=get();rate=decodedRate;frame=data;status=selected.getName()+" · "+String.format(Locale.ROOT,"%.1f kHz",rate/1000);}catch(Exception e){status="Could not open WAV · "+(e.getCause()==null?e.getMessage():e.getCause().getMessage());}}}.execute();}
         @Override public String toString(){return name;}
     }

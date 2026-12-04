@@ -19,3 +19,9 @@ Add or drag Sidewinder from the processor toolbar. The horizontal capture interv
 
 `javac --release 17 -d out src/*.java tests/*.java`
 `java -Djava.awt.headless=true -cp out SidewinderTest`
+
+## Mixer and dark workspace
+
+Drag or click Mixer in the toolbar. The workspace uses flat dark tabs and dividers, a vector logo and an optional amplitude Fit scale. Add channels, pick microphones or WAVs, drag dB faders (double-click for 0 dB), pan, mute, solo and view stereo peak/RMS meters and latched clipping. Master gain and monitoring are separate. WAVs loop automatically; monitoring is off by default (use headphones). Mix output is available to amplitude and Sidewinder processors as a mono analysis view. Multiple mixers work independently; mixer-to-mixer routing is not yet enabled. Inputs are currently mono; monitoring is 48 kHz stereo, with hard clipping to 16-bit PCM only at the output device. Windows device behavior, drift and latency still need testing.
+
+Mixer test: `java -Djava.awt.headless=true -cp out MixerTest`. The mixer and workspace tests passed locally before integrating the concurrently added Sidewinder processor.
