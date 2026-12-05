@@ -8,7 +8,7 @@ final class AudioSources {
     final Map<String,Source> entries=new LinkedHashMap<>();
     AudioSources(){entries.put("default",new Source("Default microphone",(Mixer.Info)null));discover();}
     Source defaultMic(){return entries.get("default");}
-    void discover(){for(Mixer.Info info:AudioSystem.getMixerInfo()){try{Mixer mixer=AudioSystem.getMixer(info);boolean capture=false;for(Line.Info line:mixer.getTargetLineInfo())if(TargetDataLine.class.isAssignableFrom(line.getLineClass()))capture=true;if(capture)entries.computeIfAbsent("mic:"+info.toString()+"|"+info.getVendor()+"|"+info.getVersion(),k->new Source(info.getName(),info));}catch(Exception ignored){}}}
+    void discover(){for(Mixer.Info info:AudioSystem.getMixerInfo()){try{Mixer mixer=AudioSystem.getMixer(info);boolean capture=false;for(Line.Info line:mixer.getTargetLineInfo())if(TargetDataLine.class.isAssignableFrom(line.getLineClass()))capture=true;if(capture)entries.compute("mic:"+info.toString()+"|"+info.getVendor()+"|"+info.getVersion(),(k,existing)->existing==null||!existing.live?new Source(info.getName(),info):existing);}catch(Exception ignored){}}}
     List<Source> available(){return new ArrayList<>(entries.values());}
     Source wav(File file){String key="wav:"+file.getAbsolutePath();Source existing=entries.get(key);if(existing!=null&&!existing.status.startsWith("Could not"))return existing;Source s=new Source(file.getName(),file);entries.put(key,s);s.load(file);return s;}
     void refresh(){for(Source s:entries.values())if(s.live&&s.users>0)s.snapshot();}
