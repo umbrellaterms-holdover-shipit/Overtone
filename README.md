@@ -6,7 +6,7 @@ Open the project in IntelliJ IDEA with JDK 17+ and run Overtone.java. Run.bat al
 - Drag any tab: drop on a tab strip to reorder, center to join the group, or any edge to split. A violet overlay previews the destination. Drag dividers to resize. Closing the last tab of a group collapses its split.
 - Each graph independently selects a microphone or imported WAV. Shared sources retain one capture per source identity, including hidden tabs. Only visible graphs repaint. Default and explicit microphones may alias the same hardware.
 - Live microphone displays ten seconds at 48 kHz or 44.1 kHz fallback. WAVs are decoded to 16-bit mono PCM (30 million frames maximum). No monitoring or playback.
-- Layout is session-only; no detached windows.
+- Layout is saved between runs; no detached windows.
 - See MIXER-DESIGN.md for the proposed next processor. The mixer is not implemented in this commit.
 
 ## Tests
@@ -34,3 +34,8 @@ Amplifier regression test: `java -Djava.awt.headless=true -cp out AmplifierTest`
 
 ### Sidewinder centroid trajectory
 The default Trajectory view draws one connected vertex per completed capture, including intermediate captures between UI refreshes. Both overlays the original waveform; Waveform shows it alone. Mass modes are absolute amplitude, squared amplitude (energy), or signed first harmonic normalized by absolute mass. The centroid is calculated from original PCM, not display peaks. History is 0.1–120 seconds of audio time, Gain magnifies displacement, Inertia is an exponential time constant (0 disables smoothing), Fade controls age-based opacity, and Clear trace starts a new trace. Changing capture settings, source, mass or inertia resets the trace. Overlapping windows incrementally update the angular moment. A gap beyond retained source history or 256 captures resets the trail rather than connecting unrelated points. Hidden Sidewinder tabs continue tracing. No mass produces a point at the origin.
+
+## Monitor output and workspace persistence
+Each mixer has an Output menu beside Monitor. Choose the system default or a playback endpoint such as headphones or speakers. The list is refreshed whenever it opens. Switching a live monitor restarts only that mixer's playback. For Virtual Audio Cable, select the cable's recording endpoint as a channel input, then your physical headphones/speakers as Output. Avoid monitoring back into the same cable. Playback requires 48 kHz stereo PCM support; an unavailable or incompatible endpoint reports failure rather than silently using the default.
+
+On normal application close, Overtone saves the workspace to `~/.overtone/workspace.xml` and restores it at the next launch: split tree and divider ratios, tabs and active processor, WAV paths, input routing, mixer channels and controls, output endpoint, amplifier settings and Sidewinder settings. Missing sources are represented by silent placeholders; reconnect by selecting an available source. Monitor playback is deliberately off at launch to avoid accidental feedback. Audio history, clipping indicators and trails are not persisted. Delete or rename the XML file to reset the workspace. No extra dependencies.

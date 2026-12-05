@@ -9,6 +9,7 @@ final class AmplifierPanel extends JPanel {
     final AudioSources sources;
     final AudioSources.Source output;
     final ScheduledExecutorService clock=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"amplifier-clock");t.setDaemon(true);return t;});
+    final JToggleButton bypassButton=new JToggleButton("Bypass");
     final JSlider slider=new JSlider(-600,600,0);
     final JSpinner number=new JSpinner(new SpinnerNumberModel(0.0,-60.0,60.0,0.1));
     final JLabel gainLabel=new JLabel("1.00×",SwingConstants.CENTER);
@@ -34,7 +35,7 @@ final class AmplifierPanel extends JPanel {
         number.setPreferredSize(new Dimension(86,28));JComponent editor=number.getEditor();if(editor instanceof JSpinner.DefaultEditor e){e.getTextField().setBackground(Overtone.PANEL);e.getTextField().setForeground(Overtone.INK);e.getTextField().setCaretColor(Overtone.INK);}
         row.add(number);JLabel unit=new JLabel("dB");unit.setForeground(Overtone.MUTED);row.add(unit);
         JButton reset=Overtone.button("0 dB");reset.addActionListener(e->setGain(0));row.add(reset);
-        JToggleButton bp=new JToggleButton("Bypass");Chrome.style(bp);bp.addActionListener(e->{bypass=bp.isSelected();refresh();});row.add(bp);
+        JToggleButton bp=bypassButton;Chrome.style(bp);bp.addActionListener(e->{bypass=bp.isSelected();refresh();});row.add(bp);
         controls.add(row);add(controls,BorderLayout.NORTH);
         slider.addChangeListener(e->{if(!updating)setGain(slider.getValue()/10f);});
         number.addChangeListener(e->{if(!updating)setGain(((Number)number.getValue()).floatValue());});
